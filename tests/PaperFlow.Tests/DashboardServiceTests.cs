@@ -190,6 +190,47 @@ public class DashboardServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public void ObterIntervalo_Personalizado_DeveUsarIntervaloFechadoEDescricaoFormatada()
+    {
+        var inicio = new DateTime(2026, 11, 1);
+        var fim = new DateTime(2026, 11, 19);
+
+        var intervalo = _service.ObterIntervalo(DashboardPeriodo.Personalizado, inicio, fim);
+
+        Assert.Equal(inicio, intervalo.Inicio);
+        Assert.Equal(fim.AddDays(1), intervalo.FimExclusivo);
+        Assert.Equal(DashboardAgrupamento.Dia, intervalo.Agrupamento);
+        Assert.Equal("Período personalizado (01/11 a 19/11)", intervalo.Descricao);
+    }
+
+    [Fact]
+    public void ObterIntervalo_Personalizado_AnosDiferentes_DeveExibirAnoNasDuasDatas()
+    {
+        var intervalo = _service.ObterIntervalo(
+            DashboardPeriodo.Personalizado,
+            new DateTime(2025, 12, 31),
+            new DateTime(2026, 1, 2));
+
+        Assert.Equal("Período personalizado (31/12/2025 a 02/01/2026)", intervalo.Descricao);
+    }
+
+    [Fact]
+    public void ObterIntervalo_Personalizado_DatasInvalidas_DeveLancarArgumentException()
+    {
+        var semInicial = Assert.Throws<ArgumentException>(
+            () => _service.ObterIntervalo(DashboardPeriodo.Personalizado, null, Hoje));
+        Assert.Equal("dataInicial", semInicial.ParamName);
+
+        var semFinal = Assert.Throws<ArgumentException>(
+            () => _service.ObterIntervalo(DashboardPeriodo.Personalizado, Hoje, null));
+        Assert.Equal("dataFinal", semFinal.ParamName);
+
+        var invertido = Assert.Throws<ArgumentException>(
+            () => _service.ObterIntervalo(DashboardPeriodo.Personalizado, Hoje.AddDays(1), Hoje));
+        Assert.Equal("dataInicial", invertido.ParamName);
+    }
+
+    [Fact]
     public async Task ObterAsync_PeriodoSemDados_DeveRetornarIndicadoresZeradosESeriesVazias()
     {
         var dados = await _service.ObterAsync(DashboardPeriodo.MesAnterior);
@@ -629,5 +670,66 @@ public class DashboardServiceTests : IAsyncLifetime
 
         Assert.Equal(0, dados.EmAndamento.Pedidos);
         Assert.Empty(dados.SeriesEmAndamento);
+    }
+
+    [Fact]
+    public async Task ObterAsync_Personalizado_DeveConsiderarAteOFimDoDiaFinal()
+    {
+        var inicio = new DateTime(Hoje.Year, Hoje.Month, 1);
+        var fim = inicio.AddDays(10);
+        var clienteId = await SeedClienteAsync("Cliente");
+
+        await SeedPedidoAsync(clienteId, dataCriacao: inicio, valorTotal: 100);
+        await SeedPedidoAsync(
+            clienteId,
+            dataCriacao: fim.AddHours(23).AddMinutes(59).AddSeconds(59),
+            valorTotal: 200);
+        await SeedPedidoAsync(clienteId, dataCriacao: fim.AddDays(1), valorTotal: 300);
+        await SeedPedidoAsync(clienteId, dataCriacao: inicio.AddDays(-1), valorTotal: 400);
+
+        var dados = await _service.ObterAsync(DashboardPeriodo.Personalizado, inicio, fim);
+
+        Assert.Equal(2, dados.EmAndamento.Pedidos);
+        Assert.Equal(300d, dados.EmAndamento.ValorTotal);
+        Assert.Equal(inicio, dados.Intervalo.Inicio);
+        Assert.Equal(fim.AddDays(1), dados.Intervalo.FimExclusivo);
+        Assert.Equal(
+            $"Período personalizado ({inicio.ToString("dd/MM", Cultura)} a {fim.ToString("dd/MM", Cultura)})",
+            dados.Intervalo.Descricao);
+        var serie = Assert.Single(dados.SeriesEmAndamento);
+        Assert.Equal(RotulosBucketsDia(inicio, fim.AddDays(1)), serie.Pontos.Select(ponto => ponto.Rotulo));
+    }
+
+    [Fact]
+    public async Task ObterAsync_Personalizado_DeveAtualizarTodosOsIndicadores()
+    {
+        var inicio = new DateTime(Hoje.Year, Hoje.Month, 1);
+        var fim = inicio.AddDays(5);
+        var clienteId = await SeedClienteAsync("Cliente");
+
+        await SeedPedidoAsync(clienteId, dataCriacao: inicio.AddHours(9), valorTotal: 100);
+        await SeedPedidoAsync(
+            clienteId,
+            dataCriacao: inicio.AddHours(10),
+            dataPedido: inicio.AddHours(11),
+            valorTotal: 200);
+        await SeedPedidoAsync(
+            clienteId,
+            dataCriacao: inicio.AddHours(10),
+            dataPedido: inicio.AddHours(12),
+            dataEntrega: inicio.AddHours(15),
+            valorTotal: 300);
+        await SeedPedidoAsync(clienteId, dataCriacao: inicio.AddDays(-1), valorTotal: 999);
+
+        var dados = await _service.ObterAsync(DashboardPeriodo.Personalizado, inicio, fim);
+
+        Assert.Equal(1, dados.EmAndamento.Pedidos);
+        Assert.Equal(100d, dados.EmAndamento.ValorTotal);
+        Assert.Equal(1, dados.Finalizados.Pedidos);
+        Assert.Equal(200d, dados.Finalizados.ValorTotal);
+        Assert.Equal(1, dados.Entregues.Pedidos);
+        Assert.Equal(300d, dados.Entregues.ValorTotal);
+        Assert.Equal(3, dados.Consolidado.Pedidos);
+        Assert.Equal(600d, dados.Consolidado.ValorTotal);
     }
 }

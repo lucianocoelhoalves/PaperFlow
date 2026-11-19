@@ -8,7 +8,8 @@ public enum DashboardPeriodo
     Ultimos3Meses,
     Ultimos6Meses,
     AnoAtual,
-    Hoje
+    Hoje,
+    Personalizado
 }
 
 public enum DashboardAgrupamento

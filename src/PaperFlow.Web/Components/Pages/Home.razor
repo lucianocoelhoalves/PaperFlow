@@ -34,6 +34,27 @@ else
                                 TextProperty="Texto" />
             </RadzenFormField>
         </div>
+        @if (Periodo == DashboardPeriodo.Personalizado)
+        {
+            <div class="pf-toolbar__field pf-toolbar__field--data pf-required @(DataInicialInvalida ? "pf-field--invalid" : null)">
+                <RadzenFormField Text="Data inicial" AllowFloatingLabel="false">
+                    <RadzenDatePicker TValue="DateTime?" @bind-Value="DataInicial"
+                                      DateFormat="dd/MM/yyyy" Culture="@Cultura" />
+                </RadzenFormField>
+            </div>
+            <div class="pf-toolbar__field pf-toolbar__field--data pf-required @(DataFinalInvalida ? "pf-field--invalid" : null)">
+                <RadzenFormField Text="Data final" AllowFloatingLabel="false">
+                    <RadzenDatePicker TValue="DateTime?" @bind-Value="DataFinal"
+                                      DateFormat="dd/MM/yyyy" Culture="@Cultura" />
+                </RadzenFormField>
+            </div>
+            <RadzenButton Text="Aplicar" Icon="filter_alt" Click="CarregarAsync"
+                          IsBusy="@Atualizando" Disabled="@(!IntervaloPersonalizadoValido)" />
+            @if (MensagemErroIntervalo != null)
+            {
+                <span class="pf-field-error">@MensagemErroIntervalo</span>
+            }
+        }
         @if (Dados != null)
         {
             <span class="pf-badge pf-badge--closed">@Dados.Intervalo.Descricao</span>
@@ -161,10 +182,13 @@ else
         new() { Valor = DashboardPeriodo.MesAnterior, Texto = "Mês anterior" },
         new() { Valor = DashboardPeriodo.Ultimos3Meses, Texto = "Últimos 3 meses" },
         new() { Valor = DashboardPeriodo.Ultimos6Meses, Texto = "Últimos 6 meses" },
-        new() { Valor = DashboardPeriodo.AnoAtual, Texto = "Ano atual" }
+        new() { Valor = DashboardPeriodo.AnoAtual, Texto = "Ano atual" },
+        new() { Valor = DashboardPeriodo.Personalizado, Texto = "Período personalizado" }
     };
 
     private DashboardPeriodo Periodo { get; set; } = DashboardPeriodo.Hoje;
+    private DateTime? DataInicial { get; set; }
+    private DateTime? DataFinal { get; set; }
     private DashboardPainel PainelSelecionado { get; set; } = DashboardPainel.EmAndamento;
     private RadzenChart Grafico { get; set; }
     private string ClienteSelecionado { get; set; }
@@ -173,6 +197,29 @@ else
     private bool Carregando { get; set; } = true;
     private bool Atualizando { get; set; }
     private DateTime? UltimaAtualizacao { get; set; }
+
+    private bool IntervaloPersonalizadoValido =>
+        DataInicial.HasValue && DataFinal.HasValue && DataInicial.Value.Date <= DataFinal.Value.Date;
+
+    private bool DataInicialInvalida =>
+        !DataInicial.HasValue || (DataFinal.HasValue && DataInicial.Value.Date > DataFinal.Value.Date);
+
+    private bool DataFinalInvalida => !DataFinal.HasValue;
+
+    private string MensagemErroIntervalo
+    {
+        get
+        {
+            if (!DataInicial.HasValue || !DataFinal.HasValue)
+            {
+                return "Informe a data inicial e a data final.";
+            }
+
+            return DataInicial.Value.Date > DataFinal.Value.Date
+                ? "A data inicial não pode ser maior que a data final."
+                : null;
+        }
+    }
 
     private IReadOnlyList<DashboardSerie> SeriesSelecionadas => PainelSelecionado switch
     {
@@ -290,7 +337,13 @@ else
 
     private string ChaveGrafico => $"{Periodo}-{PainelSelecionado}-{PossuiDadosGrafico}-{Dados?.Intervalo.Inicio:o}-{Dados?.Intervalo.FimExclusivo:o}";
 
-    protected override async Task OnInitializedAsync() => await CarregarAsync();
+    protected override async Task OnInitializedAsync()
+    {
+        var hoje = PaperFlowTime.Now.Date;
+        DataInicial = new DateTime(hoje.Year, hoje.Month, 1);
+        DataFinal = hoje;
+        await CarregarAsync();
+    }
 
     private void SelecionarPainel(DashboardPainel painel)
     {
@@ -471,9 +524,29 @@ else
         return classes;
     }
 
+    private string UrlDashboard
+    {
+        get
+        {
+            if (Periodo != DashboardPeriodo.Personalizado)
+            {
+                return $"dashboard?periodo={(int)Periodo}";
+            }
+
+            return $"dashboard?periodo={(int)Periodo}"
+                + $"&dataInicial={DataInicial.Value.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}"
+                + $"&dataFinal={DataFinal.Value.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
+        }
+    }
+
     private async Task CarregarAsync()
     {
         if (Atualizando)
+        {
+            return;
+        }
+
+        if (Periodo == DashboardPeriodo.Personalizado && !IntervaloPersonalizadoValido)
         {
             return;
         }
@@ -484,7 +557,7 @@ else
         UltimoPontoClicado = null;
         try
         {
-            Dados = await Api.GetAsync<DashboardData>($"dashboard?periodo={(int)Periodo}");
+            Dados = await Api.GetAsync<DashboardData>(UrlDashboard);
             if (Dados != null)
             {
                 UltimaAtualizacao = PaperFlowTime.Now;

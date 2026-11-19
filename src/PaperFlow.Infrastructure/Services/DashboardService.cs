@@ -21,9 +21,15 @@ public sealed class DashboardService : IDashboardService
         return data.AddDays(-diferenca).Date;
     }
 
-    public DashboardIntervalo ObterIntervalo(DashboardPeriodo periodo) => CriarIntervalo(periodo);
+    public DashboardIntervalo ObterIntervalo(
+        DashboardPeriodo periodo,
+        DateTime? dataInicial = null,
+        DateTime? dataFinal = null) => CriarIntervalo(periodo, dataInicial, dataFinal);
 
-    private static DashboardIntervalo CriarIntervalo(DashboardPeriodo periodo)
+    private static DashboardIntervalo CriarIntervalo(
+        DashboardPeriodo periodo,
+        DateTime? dataInicial,
+        DateTime? dataFinal)
     {
         var hoje = PaperFlowTime.Now.Date;
         var primeiroDiaMes = new DateTime(hoje.Year, hoje.Month, 1);
@@ -82,7 +88,37 @@ public sealed class DashboardService : IDashboardService
                 Agrupamento = DashboardAgrupamento.Hora,
                 Descricao = $"Hoje ({hoje:dd/MM})"
             },
+            DashboardPeriodo.Personalizado => CriarIntervaloPersonalizado(dataInicial, dataFinal),
             _ => throw new ArgumentOutOfRangeException(nameof(periodo))
+        };
+    }
+
+    private static DashboardIntervalo CriarIntervaloPersonalizado(DateTime? dataInicial, DateTime? dataFinal)
+    {
+        if (!dataInicial.HasValue)
+        {
+            throw new ArgumentException("Informe a data inicial do período personalizado.", nameof(dataInicial));
+        }
+
+        if (!dataFinal.HasValue)
+        {
+            throw new ArgumentException("Informe a data final do período personalizado.", nameof(dataFinal));
+        }
+
+        var inicio = dataInicial.Value.Date;
+        var fim = dataFinal.Value.Date;
+        if (inicio > fim)
+        {
+            throw new ArgumentException("A data inicial não pode ser maior que a data final.", nameof(dataInicial));
+        }
+
+        var formato = inicio.Year == fim.Year ? "dd/MM" : "dd/MM/yyyy";
+        return new DashboardIntervalo
+        {
+            Inicio = inicio,
+            FimExclusivo = fim.AddDays(1),
+            Agrupamento = DashboardAgrupamento.Dia,
+            Descricao = $"Período personalizado ({inicio.ToString(formato, Cultura)} a {fim.ToString(formato, Cultura)})"
         };
     }
 
@@ -142,9 +178,12 @@ public sealed class DashboardService : IDashboardService
         return hoje.AddHours(data.Hour);
     }
 
-    public async Task<DashboardData> ObterAsync(DashboardPeriodo periodo)
+    public async Task<DashboardData> ObterAsync(
+        DashboardPeriodo periodo,
+        DateTime? dataInicial = null,
+        DateTime? dataFinal = null)
     {
-        var intervalo = ObterIntervalo(periodo);
+        var intervalo = ObterIntervalo(periodo, dataInicial, dataFinal);
         var inicio = PaperFlowTime.Normalize(intervalo.Inicio);
         var fim = PaperFlowTime.Normalize(intervalo.FimExclusivo);
         var hoje = PaperFlowTime.Now.Date;
