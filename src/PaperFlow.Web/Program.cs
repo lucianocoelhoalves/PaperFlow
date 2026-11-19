@@ -1,26 +1,36 @@
 
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting.WindowsServices;
 using PaperFlow.Components;
+using PaperFlow.Exceptions;
+using PaperFlow.HealthChecks;
 using PaperFlow.Models;
 using PaperFlow.Services;
 using PaperFlow.Validators;
 using Radzen;
 using Scalar.AspNetCore;
 
-var builder = WebApplication.CreateBuilder(args);
+var isWindowsService = WindowsServiceHelpers.IsWindowsService();
+
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = isWindowsService ? AppContext.BaseDirectory : default
+});
+
+if (isWindowsService)
+{
+    builder.Host.UseWindowsService();
+}
 
 var connectionString = builder.Configuration.GetConnectionString("PaperFlowContext");
 if (string.IsNullOrWhiteSpace(connectionString))
 {
-    builder.Configuration.AddUserSecrets<Program>();
-    connectionString = builder.Configuration.GetConnectionString("PaperFlowContext");
-}
-
-if (string.IsNullOrWhiteSpace(connectionString))
-{
-    throw new InvalidOperationException("ConnectionStrings:PaperFlowContext não configurada. Defina a user secret ou a variável de ambiente ConnectionStrings__PaperFlowContext.");
+    throw new InvalidOperationException("ConnectionStrings:PaperFlowContext não configurada. Defina a variável de ambiente ConnectionStrings__PaperFlowContext ou a user secret em Development.");
 }
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
@@ -32,6 +42,8 @@ builder.Services.AddControllers().AddJsonOptions(options =>
     options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
 });
 builder.Services.AddOpenApi();
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.Configure<ApiBehaviorOptions>(options => options.SuppressModelStateInvalidFilter = true);
 
 builder.Services.AddDbContextFactory<PaperFlowContext>(options =>
@@ -55,24 +67,61 @@ builder.Services.AddScoped<EnderecoValidator>();
 builder.Services.AddScoped<PedidoValidator>();
 builder.Services.AddScoped<ItemPedidoValidator>();
 
+builder.Services.AddHealthChecks()
+    .AddCheck<DatabaseHealthCheck>(
+        "database",
+        failureStatus: HealthStatus.Unhealthy,
+        tags: new[] { "ready" },
+        timeout: TimeSpan.FromSeconds(5));
+
 var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
 {
+    app.UseDeveloperExceptionPage();
     app.MapOpenApi();
     app.MapScalarApiReference();
 }
-
-if (!app.Environment.IsDevelopment())
+else
 {
-    app.UseExceptionHandler("/Error", createScopeForErrors: true);
+    app.UseExceptionHandler();
     app.UseHsts();
 }
 
 app.UseStaticFiles();
 app.UseAntiforgery();
 
+var healthStatusCodes = new Dictionary<HealthStatus, int>
+{
+    [HealthStatus.Healthy] = StatusCodes.Status200OK,
+    [HealthStatus.Degraded] = StatusCodes.Status503ServiceUnavailable,
+    [HealthStatus.Unhealthy] = StatusCodes.Status503ServiceUnavailable
+};
+
+app.MapHealthChecks("/health", new HealthCheckOptions
+{
+    Predicate = _ => false,
+    ResponseWriter = WriteHealthResponse,
+    ResultStatusCodes = healthStatusCodes
+});
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = check => check.Tags.Contains("ready"),
+    ResponseWriter = WriteHealthResponse,
+    ResultStatusCodes = healthStatusCodes
+});
+
 app.MapControllers();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
 app.Run();
+
+static async Task WriteHealthResponse(HttpContext context, HealthReport report)
+{
+    context.Response.ContentType = "application/json; charset=utf-8";
+
+    var status = report.Status == HealthStatus.Healthy ? "Healthy" : "Unhealthy";
+
+    await context.Response.WriteAsJsonAsync(new { status });
+}
