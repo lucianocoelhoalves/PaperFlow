@@ -1,10 +1,8 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
-using Microsoft.EntityFrameworkCore;
 
 namespace PaperFlow.Models;
 
-[Owned]
 [Table("Endereco")]
 public class EnderecoModel
 {

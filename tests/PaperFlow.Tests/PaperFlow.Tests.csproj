@@ -20,7 +20,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\PaperFlow.csproj" />
+    <ProjectReference Include="..\..\src\PaperFlow.Application\PaperFlow.Application.csproj" />
+    <ProjectReference Include="..\..\src\PaperFlow.Infrastructure\PaperFlow.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

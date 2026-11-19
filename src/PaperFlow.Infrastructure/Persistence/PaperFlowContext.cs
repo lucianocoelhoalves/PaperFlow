@@ -19,6 +19,8 @@ public class PaperFlowContext : DbContext
     {
         base.OnModelCreating(modelBuilder);
 
+        modelBuilder.Owned<EnderecoModel>();
+
         modelBuilder.Entity<CategoriaModel>().HasKey(item => item.IdCategoria);
         modelBuilder.Entity<ProdutoModel>().HasKey(item => item.IdProduto);
         modelBuilder.Entity<PedidoModel>().HasKey(item => item.IdPedido);

@@ -4,14 +4,6 @@ using PaperFlow.Validators;
 
 namespace PaperFlow.Services;
 
-public interface IClienteService
-{
-    Task<IReadOnlyList<ClienteModel>> ListarAsync();
-    Task<ClienteModel> ObterAsync(int id);
-    Task<ServiceResult> SalvarAsync(ClienteModel cliente, bool inclusao);
-    Task<ServiceResult> ExcluirAsync(int id);
-}
-
 public sealed class ClienteService : IClienteService
 {
     private readonly IDbContextFactory<PaperFlowContext> _factory;

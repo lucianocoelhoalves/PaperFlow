@@ -5,12 +5,6 @@ using PaperFlow.Models;
 
 namespace PaperFlow.Services;
 
-public interface IDashboardService
-{
-    DashboardIntervalo ObterIntervalo(DashboardPeriodo periodo);
-    Task<DashboardData> ObterAsync(DashboardPeriodo periodo);
-}
-
 public sealed class DashboardService : IDashboardService
 {
     private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("pt-BR");
