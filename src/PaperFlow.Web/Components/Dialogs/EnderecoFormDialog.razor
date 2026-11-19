@@ -1,8 +1,7 @@
-@using System.Net.Http.Json
 @inject IApiClient Api
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
-@inject IHttpClientFactory HttpClientFactory
+@inject IViaCepService ViaCep
 
 <RadzenTemplateForm TItem="EnderecoModel" Data="@Modelo" Submit="Salvar">
     <div class="pf-form pf-form-grid">
@@ -74,15 +73,6 @@
 </RadzenTemplateForm>
 
 @code {
-    private sealed class ViaCepResponse
-    {
-        public string Logradouro { get; set; }
-        public string Bairro { get; set; }
-        public string Localidade { get; set; }
-        public string Uf { get; set; }
-        public bool Erro { get; set; }
-    }
-
     [Parameter] public int ClienteId { get; set; }
     [Parameter] public int EnderecoId { get; set; }
     [Parameter] public EventCallback AposSalvar { get; set; }
@@ -110,25 +100,22 @@
             return;
         }
 
-        try
-        {
-            var http = HttpClientFactory.CreateClient();
-            var resposta = await http.GetFromJsonAsync<ViaCepResponse>($"https://viacep.com.br/ws/{digitos}/json/");
+        var resultado = await ViaCep.ConsultarAsync(Modelo.CEP);
 
-            if (resposta == null || resposta.Erro)
-            {
+        switch (resultado.Status)
+        {
+            case ViaCepStatus.Sucesso:
+                Modelo.Logradouro = resultado.Logradouro;
+                Modelo.Bairro = resultado.Bairro;
+                Modelo.Cidade = resultado.Localidade;
+                Modelo.Estado = resultado.Uf;
+                break;
+            case ViaCepStatus.NaoEncontrado:
                 Notificacoes.Warning("CEP não encontrado.");
-                return;
-            }
-
-            Modelo.Logradouro = resposta.Logradouro;
-            Modelo.Bairro = resposta.Bairro;
-            Modelo.Cidade = resposta.Localidade;
-            Modelo.Estado = resposta.Uf;
-        }
-        catch (HttpRequestException)
-        {
-            Notificacoes.Error("Não foi possível consultar o CEP.");
+                break;
+            default:
+                Notificacoes.Error("Não foi possível consultar o CEP.");
+                break;
         }
     }
 

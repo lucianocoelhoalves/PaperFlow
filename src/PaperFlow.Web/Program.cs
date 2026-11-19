@@ -59,6 +59,7 @@ builder.Services.AddScoped<IDashboardService, DashboardService>();
 builder.Services.AddScoped<IAppNotificationService, AppNotificationService>();
 builder.Services.AddScoped<IConfirmService, ConfirmService>();
 builder.Services.AddScoped<IApiClient, ApiClient>();
+builder.Services.AddScoped<IViaCepService, ViaCepService>();
 
 builder.Services.AddScoped<CategoriaValidator>();
 builder.Services.AddScoped<ProdutoValidator>();
