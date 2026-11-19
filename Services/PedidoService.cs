@@ -1,0 +1,371 @@
+using Microsoft.EntityFrameworkCore;
+using PaperFlow.Models;
+using PaperFlow.Validators;
+
+namespace PaperFlow.Services;
+
+public interface IPedidoService
+{
+    Task<IReadOnlyList<PedidoModel>> ListarAsync();
+    Task<IReadOnlyList<PedidoModel>> ListarPorClienteAsync(int clienteId);
+    Task<PedidoModel> ObterAsync(int id);
+    Task<ServiceResult<PedidoModel>> CriarOuObterAbertoAsync(int clienteId, DateTime? dataPrevisaoEntrega);
+    Task<ServiceResult<PedidoModel>> CriarOuObterAbertoAsync(int clienteId, DateTime? dataPrevisaoEntrega, IReadOnlyList<ItemPedidoModel> itens);
+    Task<ServiceResult> AtualizarPrevisaoEntregaAsync(int id, DateTime? dataPrevisaoEntrega);
+    Task<ServiceResult> ExcluirAsync(int id);
+    Task<ServiceResult> FecharAsync(int id);
+    Task<ServiceResult> EntregarAsync(int idPedido, DateTime? dataEntrega);
+    Task<ServiceResult> ReabrirAsync(int idPedido, string motivo);
+}
+
+public sealed class PedidoService : IPedidoService
+{
+    private readonly IDbContextFactory<PaperFlowContext> _factory;
+    private readonly PedidoValidator _validator;
+
+    public PedidoService(IDbContextFactory<PaperFlowContext> factory, PedidoValidator validator)
+    {
+        _factory = factory;
+        _validator = validator;
+    }
+
+    public async Task<IReadOnlyList<PedidoModel>> ListarAsync()
+    {
+        await using var context = await _factory.CreateDbContextAsync();
+        return await context.Pedidos
+            .AsNoTracking()
+            .Include(pedido => pedido.Cliente)
+            .Include(pedido => pedido.ItensPedido)
+            .OrderByDescending(pedido => pedido.DataCriacao ?? pedido.DataPedido)
+            .ThenByDescending(pedido => pedido.IdPedido)
+            .ToListAsync();
+    }
+
+    public async Task<IReadOnlyList<PedidoModel>> ListarPorClienteAsync(int clienteId)
+    {
+        await using var context = await _factory.CreateDbContextAsync();
+        return await context.Pedidos
+            .AsNoTracking()
+            .Include(pedido => pedido.Cliente)
+            .Include(pedido => pedido.ItensPedido)
+            .Where(pedido => pedido.IdCliente == clienteId)
+            .OrderByDescending(pedido => pedido.DataCriacao ?? pedido.DataPedido)
+            .ThenByDescending(pedido => pedido.IdPedido)
+            .ToListAsync();
+    }
+
+    public async Task<PedidoModel> ObterAsync(int id)
+    {
+        await using var context = await _factory.CreateDbContextAsync();
+        return await context.Pedidos
+            .AsNoTracking()
+            .Include(pedido => pedido.Cliente)
+            .Include(pedido => pedido.ItensPedido)
+            .ThenInclude(item => item.Produto)
+            .FirstOrDefaultAsync(pedido => pedido.IdPedido == id);
+    }
+
+    public Task<ServiceResult<PedidoModel>> CriarOuObterAbertoAsync(int clienteId, DateTime? dataPrevisaoEntrega) =>
+        CriarOuObterAbertoAsync(clienteId, dataPrevisaoEntrega, Array.Empty<ItemPedidoModel>());
+
+    public async Task<ServiceResult<PedidoModel>> CriarOuObterAbertoAsync(
+        int clienteId, DateTime? dataPrevisaoEntrega, IReadOnlyList<ItemPedidoModel> itens)
+    {
+        var erros = _validator.ValidateCriacao(clienteId, dataPrevisaoEntrega, itens);
+        if (erros.HasErrors)
+        {
+            return ServiceResult<PedidoModel>.Fail("Revise os campos destacados.", erros.ToDictionary());
+        }
+
+        await using var context = await _factory.CreateDbContextAsync();
+        await using var transacao = await context.Database.BeginTransactionAsync();
+
+        if (!await context.Clientes.AnyAsync(cliente => cliente.IdUsuario == clienteId))
+        {
+            return ServiceResult<PedidoModel>.Fail("Cliente não encontrado.");
+        }
+
+        foreach (var idProduto in itens.Select(item => item.IdProduto).Distinct())
+        {
+            if (!await context.Produtos.AnyAsync(produto => produto.IdProduto == idProduto))
+            {
+                erros.AddError("ItensPedido", "Produto informado em um dos itens não foi encontrado.");
+                return ServiceResult<PedidoModel>.Fail("Revise os campos destacados.", erros.ToDictionary());
+            }
+        }
+
+        var aberto = await context.Pedidos.FirstOrDefaultAsync(pedido =>
+            pedido.IdCliente == clienteId && !pedido.DataPedido.HasValue);
+
+        if (aberto != null)
+        {
+            aberto.DataPrevisaoEntrega = PaperFlowTime.Normalize(dataPrevisaoEntrega.Value);
+
+            foreach (var item in itens)
+            {
+                var atual = await context.ItensPedidos.FindAsync(aberto.IdPedido, item.IdProduto);
+                if (atual == null)
+                {
+                    context.ItensPedidos.Add(new ItemPedidoModel
+                    {
+                        IdPedido = aberto.IdPedido,
+                        IdProduto = item.IdProduto,
+                        Quantidade = item.Quantidade,
+                        ValorUnitario = item.ValorUnitario
+                    });
+                }
+                else
+                {
+                    atual.Quantidade = item.Quantidade;
+                    atual.ValorUnitario = item.ValorUnitario;
+                }
+            }
+
+            try
+            {
+                await context.SaveChangesAsync();
+                aberto.ValorTotal = await context.ItensPedidos
+                    .Where(item => item.IdPedido == aberto.IdPedido)
+                    .SumAsync(item => item.Quantidade * item.ValorUnitario);
+                await context.SaveChangesAsync();
+                await transacao.CommitAsync();
+                return ServiceResult<PedidoModel>.Ok(aberto, "Itens adicionados ao pedido em aberto com sucesso.");
+            }
+            catch (DbUpdateException)
+            {
+                return ServiceResult<PedidoModel>.Fail("Não foi possível atualizar o pedido em aberto.");
+            }
+        }
+
+        var pedido = new PedidoModel
+        {
+            IdCliente = clienteId,
+            ValorTotal = itens.Sum(item => item.Quantidade * item.ValorUnitario),
+            DataCriacao = PaperFlowTime.Now,
+            DataPedido = null,
+            DataPrevisaoEntrega = PaperFlowTime.Normalize(dataPrevisaoEntrega.Value),
+            DataEntrega = null
+        };
+
+        foreach (var item in itens)
+        {
+            pedido.ItensPedido.Add(new ItemPedidoModel
+            {
+                IdProduto = item.IdProduto,
+                Quantidade = item.Quantidade,
+                ValorUnitario = item.ValorUnitario
+            });
+        }
+
+        try
+        {
+            context.Pedidos.Add(pedido);
+            await context.SaveChangesAsync();
+            await transacao.CommitAsync();
+            return ServiceResult<PedidoModel>.Ok(pedido, "Pedido aberto criado com sucesso");
+        }
+        catch (DbUpdateException)
+        {
+            return ServiceResult<PedidoModel>.Fail("Não foi possível criar o pedido.");
+        }
+    }
+
+    public async Task<ServiceResult> AtualizarPrevisaoEntregaAsync(int id, DateTime? dataPrevisaoEntrega)
+    {
+        var erros = _validator.ValidatePrevisaoEntrega(dataPrevisaoEntrega);
+        if (erros.HasErrors)
+        {
+            return ServiceResult.Fail("Revise os campos destacados.", erros.ToDictionary());
+        }
+
+        await using var context = await _factory.CreateDbContextAsync();
+        var pedido = await context.Pedidos.FirstOrDefaultAsync(item => item.IdPedido == id);
+
+        if (pedido == null)
+        {
+            return ServiceResult.Fail("Pedido não encontrado.");
+        }
+
+        if (pedido.DataPedido.HasValue)
+        {
+            return ServiceResult.Fail("A data de previsão de entrega só pode ser alterada em pedidos em aberto.");
+        }
+
+        pedido.DataPrevisaoEntrega = PaperFlowTime.Normalize(dataPrevisaoEntrega.Value);
+
+        try
+        {
+            await context.SaveChangesAsync();
+            return ServiceResult.Ok("Previsão de entrega atualizada com sucesso.");
+        }
+        catch (DbUpdateException)
+        {
+            return ServiceResult.Fail("Não foi possível atualizar a previsão de entrega.");
+        }
+    }
+
+    public async Task<ServiceResult> ExcluirAsync(int id)
+    {
+        await using var context = await _factory.CreateDbContextAsync();
+        var pedido = await context.Pedidos.FirstOrDefaultAsync(item => item.IdPedido == id);
+
+        if (pedido == null)
+        {
+            return ServiceResult.Fail("Pedido não encontrado.");
+        }
+
+        var erros = _validator.ValidateExclusao(!pedido.DataPedido.HasValue);
+        if (erros.HasErrors)
+        {
+            return ServiceResult.Fail("Não foi possível excluir o pedido.", erros.ToDictionary());
+        }
+
+        try
+        {
+            context.Pedidos.Remove(pedido);
+            await context.SaveChangesAsync();
+            return ServiceResult.Ok("Pedido excluído com sucesso.");
+        }
+        catch (DbUpdateException)
+        {
+            return ServiceResult.Fail("Não foi possível excluir o pedido.");
+        }
+    }
+
+    public async Task<ServiceResult> FecharAsync(int id)
+    {
+        await using var context = await _factory.CreateDbContextAsync();
+        await using var transacao = await context.Database.BeginTransactionAsync();
+
+        var pedido = await context.Pedidos
+            .Include(item => item.ItensPedido)
+            .ThenInclude(item => item.Produto)
+            .FirstOrDefaultAsync(item => item.IdPedido == id);
+
+        if (pedido == null)
+        {
+            return ServiceResult.Fail("Pedido não encontrado.");
+        }
+
+        if (pedido.DataPedido.HasValue)
+        {
+            return ServiceResult.Fail("Este pedido já foi fechado.");
+        }
+
+        var erros = _validator.ValidateFechamento(pedido.ItensPedido.Count);
+
+        if (pedido.ItensPedido.Any(item => item.Produto == null))
+        {
+            erros.AddError("ItensPedido", "Produto vinculado a um dos itens do pedido não foi encontrado.");
+        }
+
+        if (erros.HasErrors)
+        {
+            var detalhes = string.Join(" ", erros.Values.SelectMany(mensagens => mensagens));
+            var mensagem = string.IsNullOrWhiteSpace(detalhes)
+                ? "Não foi possível fechar o pedido."
+                : $"Não foi possível fechar o pedido. {detalhes}";
+
+            return ServiceResult.Fail(mensagem, erros.ToDictionary());
+        }
+
+        try
+        {
+            pedido.DataPedido = PaperFlowTime.Now;
+
+            await context.SaveChangesAsync();
+            await transacao.CommitAsync();
+            return ServiceResult.Ok("Pedido fechado com sucesso.");
+        }
+        catch (DbUpdateException)
+        {
+            return ServiceResult.Fail("Não foi possível fechar o pedido.");
+        }
+    }
+
+    public async Task<ServiceResult> EntregarAsync(int idPedido, DateTime? dataEntrega)
+    {
+        var erros = _validator.ValidateEntrega(dataEntrega);
+        if (erros.HasErrors)
+        {
+            return ServiceResult.Fail("Revise os campos destacados.", erros.ToDictionary());
+        }
+
+        var dataEntregaNormalizada = PaperFlowTime.Normalize(dataEntrega.Value.Date);
+
+        await using var context = await _factory.CreateDbContextAsync();
+
+        try
+        {
+            var registros = await context.Pedidos
+                .Where(pedido => pedido.IdPedido == idPedido && pedido.DataPedido.HasValue && !pedido.DataEntrega.HasValue)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(pedido => pedido.DataEntrega, dataEntregaNormalizada));
+
+            if (registros > 0)
+            {
+                return ServiceResult.Ok("Entrega registrada com sucesso.");
+            }
+
+            var pedido = await context.Pedidos
+                .AsNoTracking()
+                .FirstOrDefaultAsync(item => item.IdPedido == idPedido);
+
+            if (pedido == null)
+            {
+                return ServiceResult.Fail("Pedido não encontrado.");
+            }
+
+            return !pedido.DataPedido.HasValue
+                ? ServiceResult.Fail("Feche o pedido antes de registrar a entrega.")
+                : ServiceResult.Fail("Este pedido já foi entregue.");
+        }
+        catch (DbUpdateException)
+        {
+            return ServiceResult.Fail("Não foi possível registrar a entrega.");
+        }
+    }
+
+    public async Task<ServiceResult> ReabrirAsync(int idPedido, string motivo)
+    {
+        var erros = _validator.ValidateReabertura(motivo);
+        if (erros.HasErrors)
+        {
+            return ServiceResult.Fail("Revise os campos destacados.", erros.ToDictionary());
+        }
+
+        var motivoNormalizado = motivo.Trim();
+
+        await using var context = await _factory.CreateDbContextAsync();
+
+        try
+        {
+            var registros = await context.Pedidos
+                .Where(pedido => pedido.IdPedido == idPedido && pedido.DataEntrega.HasValue)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(pedido => pedido.DataEntrega, (DateTime?)null)
+                    .SetProperty(pedido => pedido.DataPedido, (DateTime?)null)
+                    .SetProperty(pedido => pedido.DataReabertura, (DateTime?)PaperFlowTime.Now)
+                    .SetProperty(pedido => pedido.MotivoReabertura, motivoNormalizado));
+
+            if (registros > 0)
+            {
+                return ServiceResult.Ok("Pedido reaberto com sucesso.");
+            }
+
+            var pedido = await context.Pedidos
+                .AsNoTracking()
+                .FirstOrDefaultAsync(item => item.IdPedido == idPedido);
+
+            if (pedido == null)
+            {
+                return ServiceResult.Fail("Pedido não encontrado.");
+            }
+
+            return ServiceResult.Fail("Somente pedidos entregues podem ser reabertos.");
+        }
+        catch (DbUpdateException)
+        {
+            return ServiceResult.Fail("Não foi possível reabrir o pedido.");
+        }
+    }
+}

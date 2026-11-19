@@ -1,0 +1,464 @@
+@inject IApiClient Api
+@inject IConfirmService Confirmacoes
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+@inject NavigationManager Navigation
+
+@if (IdPedido == 0)
+{
+    <RadzenTemplateForm TItem="NovoPedidoForm" Data="@NovoPedido" Submit="Criar">
+        <div class="pf-form pf-form-grid">
+            <div class="pf-field pf-required pf-col-12 @(TemErroCriacao(nameof(NovoPedido.ClienteId)) ? "pf-field--invalid" : null)">
+                <RadzenFormField Text="Cliente">
+                    <RadzenDropDown TValue="int" Data="@Clientes"
+                                    @bind-Value="NovoPedido.ClienteId"
+                                    ValueProperty="IdUsuario" TextProperty="Nome"
+                                    AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" Name="Cliente" />
+                </RadzenFormField>
+                <FieldError Erros="@ErrosCriacao(nameof(NovoPedido.ClienteId))" />
+            </div>
+
+            <div class="pf-field pf-required pf-col-12 @(TemErroCriacao(nameof(NovoPedido.DataPrevisaoEntrega)) ? "pf-field--invalid" : null)">
+                <RadzenFormField Text="Data Previsão Entrega">
+                    <RadzenDatePicker TValue="DateTime?" @bind-Value="NovoPedido.DataPrevisaoEntrega"
+                                      DateFormat="dd/MM/yyyy" Name="DataPrevisaoEntrega" />
+                </RadzenFormField>
+                <FieldError Erros="@ErrosCriacao(nameof(NovoPedido.DataPrevisaoEntrega))" />
+            </div>
+        </div>
+
+        <div class="pf-section-header">
+            <h3>Itens do pedido</h3>
+        </div>
+
+        <div class="pf-form-actions">
+            <RadzenButton Text="Adicionar item" Icon="add" ButtonStyle="ButtonStyle.Success"
+                          ButtonType="ButtonType.Button" Click="AdicionarItemAoFormulario" />
+        </div>
+
+        <FieldError Erros="@ErrosCriacao(nameof(NovoPedido.Itens))" />
+
+        @if (NovoPedido.Itens.Count == 0)
+        {
+            <div class="pf-empty">Nenhum item adicionado a este pedido.</div>
+        }
+        else
+        {
+            <div class="pf-grid-wrap">
+                <RadzenDataGrid @ref="GradeItensLocal" Data="@NovoPedido.Itens" TItem="ItemPedidoModel" class="pf-grid"
+                                Style="width: 100%;"
+                                AllowPaging="false" AllowColumnResize="true" Responsive="true">
+                    <Columns>
+                        <RadzenDataGridColumn TItem="ItemPedidoModel" Title="Produto" MinWidth="200px">
+                            <Template Context="item">@NomeProduto(item.IdProduto)</Template>
+                        </RadzenDataGridColumn>
+                        <RadzenDataGridColumn TItem="ItemPedidoModel" Property="Quantidade" Title="Qtd." Width="90px"
+                                              TextAlign="TextAlign.Center" />
+                        <RadzenDataGridColumn TItem="ItemPedidoModel" Property="ValorUnitario" Title="Unitário" Width="120px"
+                                              TextAlign="TextAlign.Right" CssClass="col-no-truncate">
+                            <Template Context="item">@item.ValorUnitario.ToString("C", Cultura)</Template>
+                        </RadzenDataGridColumn>
+                        <RadzenDataGridColumn TItem="ItemPedidoModel" Property="ValorItem" Title="Total" Width="120px"
+                                              TextAlign="TextAlign.Right" CssClass="col-no-truncate">
+                            <Template Context="item">@item.ValorItem.ToString("C", Cultura)</Template>
+                        </RadzenDataGridColumn>
+                        <RadzenDataGridColumn TItem="ItemPedidoModel" Title="Ações" Width="75px"
+                                              CssClass="col-acoes col-acoes--1"
+                                              Filterable="false" Sortable="false" TextAlign="TextAlign.Left">
+                            <Template Context="item">
+                                <div class="pf-actions">
+                                    <span title="Remover item">
+                                        <RadzenButton Icon="delete" Size="ButtonSize.Small"
+                                                      ButtonStyle="ButtonStyle.Danger" ButtonType="ButtonType.Button"
+                                                      Click="@(() => RemoverItemLocal(item.IdProduto))" />
+                                    </span>
+                                </div>
+                            </Template>
+                        </RadzenDataGridColumn>
+                    </Columns>
+                </RadzenDataGrid>
+            </div>
+        }
+
+        <div class="pf-form-actions">
+            <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Light" Click="@(() => DialogService.Close(false))" />
+            <RadzenButton Text="Criar pedido" Icon="add" ButtonType="ButtonType.Submit"
+                          Disabled="@(NovoPedido.Itens.Count == 0)" />
+        </div>
+    </RadzenTemplateForm>
+}
+else if (Carregando)
+{
+    <div class="pf-loading"><span class="pf-spinner"></span>Carregando pedido...</div>
+}
+else if (Pedido != null)
+{
+    <div class="pf-detail-grid">
+        <div><span>Cliente</span><strong>@Pedido.Cliente?.Nome</strong></div>
+        <div><span>Situação</span><strong class="@ClasseSituacao">@Pedido.Situacao</strong></div>
+        <div><span>Dt Pedido</span><strong>@FormatarData(DataCriacaoExibicao)</strong></div>
+        <div>
+            <span>Prev. Entrega</span>
+            @if (Aberto)
+            {
+                <div class="pf-inline-edit @(TemErroPrevisao("DataPrevisaoEntrega") ? "pf-field--invalid" : null)">
+                    <RadzenDatePicker TValue="DateTime?" @bind-Value="DataPrevisaoEntregaEdicao"
+                                      DateFormat="dd/MM/yyyy" Name="DataPrevisaoEntregaEdicao" />
+                    <RadzenButton Text="Salvar" Icon="save" Size="ButtonSize.Small"
+                                  Click="SalvarPrevisaoEntrega" IsBusy="@SalvandoPrevisao" />
+                    <FieldError Erros="@ErrosPrevisao("DataPrevisaoEntrega")" />
+                </div>
+            }
+            else
+            {
+                <strong>@FormatarDataSomente(Pedido.DataPrevisaoEntrega)</strong>
+            }
+        </div>
+        <div><span>Dt Fechamento</span><strong>@FormatarData(Pedido.DataPedido)</strong></div>
+        <div><span>Entrega</span><strong>@FormatarData(Pedido.DataEntrega)</strong></div>
+        @if (Pedido.DataReabertura.HasValue)
+        {
+            <div><span>Dt Reabertura</span><strong>@FormatarData(Pedido.DataReabertura)</strong></div>
+            <div><span>Motivo reabertura</span><strong>@Pedido.MotivoReabertura</strong></div>
+        }
+        <div><span>Valor total</span><strong>@((Pedido.ValorTotal ?? 0).ToString("C", Cultura))</strong></div>
+        @if (Pedido.EnderecoEntrega != null)
+        {
+            <div><span>Entregue em</span><strong>@Pedido.EnderecoEntrega.EnderecoCompleto</strong></div>
+        }
+    </div>
+
+    <div class="pf-section-header">
+        <h3>Itens do pedido</h3>
+        @if (Aberto)
+        {
+            <RadzenButton Icon="add" Text="Adicionar item" ButtonStyle="ButtonStyle.Success"
+                          Size="ButtonSize.Small" Click="AdicionarItem" />
+        }
+    </div>
+
+    @if (Itens.Count == 0)
+    {
+        <div class="pf-empty">Nenhum item adicionado a este pedido.</div>
+    }
+    else
+    {
+        <div class="pf-grid-wrap">
+            <RadzenDataGrid Data="@Itens" TItem="ItemPedidoModel" class="pf-grid"
+                            Style="width: 100%;"
+                            AllowPaging="false" AllowColumnResize="true" Responsive="true">
+                <Columns>
+                    <RadzenDataGridColumn TItem="ItemPedidoModel" Property="Produto.Nome" Title="Produto" MinWidth="200px" />
+                    <RadzenDataGridColumn TItem="ItemPedidoModel" Property="Quantidade" Title="Qtd." Width="90px"
+                                          TextAlign="TextAlign.Center" />
+                    <RadzenDataGridColumn TItem="ItemPedidoModel" Property="ValorUnitario" Title="Unitário" Width="120px"
+                                          TextAlign="TextAlign.Right" CssClass="col-no-truncate">
+                        <Template Context="item">@item.ValorUnitario.ToString("C", Cultura)</Template>
+                    </RadzenDataGridColumn>
+                    <RadzenDataGridColumn TItem="ItemPedidoModel" Property="ValorItem" Title="Total" Width="120px"
+                                          TextAlign="TextAlign.Right" CssClass="col-no-truncate">
+                        <Template Context="item">@item.ValorItem.ToString("C", Cultura)</Template>
+                    </RadzenDataGridColumn>
+                    @if (Aberto)
+                    {
+                        <RadzenDataGridColumn TItem="ItemPedidoModel" Title="Ações" Width="115px"
+                                              CssClass="col-acoes col-acoes--2"
+                                              Filterable="false" Sortable="false" TextAlign="TextAlign.Left">
+                            <Template Context="item">
+                                <div class="pf-actions">
+                                    <span title="Editar item">
+                                        <RadzenButton Icon="edit" Size="ButtonSize.Small"
+                                                      ButtonStyle="ButtonStyle.Info"
+                                                      Click="@(() => EditarItem(item))" />
+                                    </span>
+                                    <span title="Remover item">
+                                        <RadzenButton Icon="delete" Size="ButtonSize.Small"
+                                                      ButtonStyle="ButtonStyle.Danger"
+                                                      Click="@(() => ExcluirItem(item))" />
+                                    </span>
+                                </div>
+                            </Template>
+                        </RadzenDataGridColumn>
+                    }
+                </Columns>
+            </RadzenDataGrid>
+        </div>
+    }
+
+    <div class="pf-form-actions">
+        <RadzenButton Text="Fechar" ButtonStyle="ButtonStyle.Success" Click="@(() => DialogService.Close(true))" />
+    </div>
+}
+else
+{
+    <div class="pf-empty">Pedido não encontrado.</div>
+}
+
+@code {
+    private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("pt-BR");
+
+    [Parameter] public int IdPedido { get; set; }
+    [Parameter] public int ClienteIdInicial { get; set; }
+    [Parameter] public EventCallback AposAlterar { get; set; }
+
+    private NovoPedidoForm NovoPedido = new();
+    private IReadOnlyList<ClienteModel> Clientes = new List<ClienteModel>();
+    private IReadOnlyList<ProdutoModel> Produtos = new List<ProdutoModel>();
+    private PedidoModel Pedido;
+    private IReadOnlyList<ItemPedidoModel> Itens = new List<ItemPedidoModel>();
+    private RadzenDataGrid<ItemPedidoModel> GradeItensLocal;
+    private IDictionary<string, string[]> _errosCriacao = new Dictionary<string, string[]>();
+    private IDictionary<string, string[]> _errosPrevisao = new Dictionary<string, string[]>();
+    private bool Carregando = true;
+    private bool SalvandoPrevisao;
+    private DateTime? DataPrevisaoEntregaEdicao;
+
+    private bool Aberto => Pedido != null && !Pedido.DataPedido.HasValue;
+    private DateTime? DataCriacaoExibicao => Pedido?.DataCriacao ?? Pedido?.DataPedido;
+
+    private string ClasseSituacao => Pedido?.Situacao switch
+    {
+        "Entregue" => "pf-badge pf-badge--delivered",
+        "Finalizado" => "pf-badge pf-badge--progress",
+        _ => "pf-badge pf-badge--open"
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        Clientes = await Api.GetAsync<List<ClienteModel>>("clientes");
+        NovoPedido.ClienteId = ClienteIdInicial;
+        NovoPedido.DataPrevisaoEntrega = DateTime.Today;
+
+        if (IdPedido > 0)
+        {
+            await CarregarAsync();
+        }
+        else
+        {
+            Produtos = await Api.GetAsync<List<ProdutoModel>>("itenspedido/produtos");
+        }
+    }
+
+    private async Task CarregarAsync()
+    {
+        Carregando = true;
+        try
+        {
+            Pedido = await Api.GetAsync<PedidoModel>($"pedidos/{IdPedido}");
+            Itens = Pedido == null
+                ? new List<ItemPedidoModel>()
+                : await Api.GetAsync<List<ItemPedidoModel>>($"itenspedido/pedido/{IdPedido}");
+            DataPrevisaoEntregaEdicao = Pedido?.DataPrevisaoEntrega?.Date;
+            _errosPrevisao = new Dictionary<string, string[]>();
+        }
+        catch (Exception)
+        {
+            Notificacoes.Error("Não foi possível carregar o pedido.");
+            Pedido = null;
+            Itens = new List<ItemPedidoModel>();
+            DataPrevisaoEntregaEdicao = null;
+        }
+        finally
+        {
+            Carregando = false;
+        }
+    }
+
+    private async Task RecarregarPedidoENotificarAsync()
+    {
+        await CarregarAsync();
+        await AposAlterar.InvokeAsync();
+    }
+
+    private string FormatarData(DateTime? data) => data?.ToString("dd/MM/yyyy HH:mm", Cultura) ?? "—";
+    private string FormatarDataSomente(DateTime? data) => data?.ToString("dd/MM/yyyy", Cultura) ?? "—";
+
+    private string[] ErrosCriacao(string campo) => _errosCriacao.TryGetValue(campo, out var mensagens) ? mensagens : null;
+    private bool TemErroCriacao(string campo) => ErrosCriacao(campo) != null;
+    private string[] ErrosPrevisao(string campo) => _errosPrevisao.TryGetValue(campo, out var mensagens) ? mensagens : null;
+    private bool TemErroPrevisao(string campo) => ErrosPrevisao(campo) != null;
+
+    private string NomeProduto(int idProduto) => Produtos.FirstOrDefault(produto => produto.IdProduto == idProduto)?.Nome ?? "—";
+
+    private async Task AdicionarItemAoFormulario()
+    {
+        await DialogService.OpenAsync<ItemPedidoFormDialog>(
+            "Adicionar item",
+            new Dictionary<string, object>
+            {
+                [nameof(ItemPedidoFormDialog.IdPedido)] = 0,
+                [nameof(ItemPedidoFormDialog.ProdutosJaAdicionados)] = NovoPedido.Itens.Select(item => item.IdProduto).ToList(),
+                [nameof(ItemPedidoFormDialog.AoAdicionar)] = EventCallback.Factory.Create<ItemPedidoModel>(this, AdicionarItemLocal)
+            },
+            new DialogOptions
+            {
+                Width = "520px",
+                Resizable = true,
+                ShowClose = false,
+                CloseDialogOnOverlayClick = false,
+                CloseDialogOnEsc = false
+            });
+    }
+
+    private async Task AdicionarItemLocal(ItemPedidoModel item)
+    {
+        NovoPedido.Itens.Add(new ItemPedidoModel
+        {
+            IdProduto = item.IdProduto,
+            Quantidade = item.Quantidade,
+            ValorUnitario = item.ValorUnitario
+        });
+        _errosCriacao.Remove(nameof(NovoPedido.Itens));
+
+        if (GradeItensLocal != null)
+        {
+            await GradeItensLocal.RefreshDataAsync();
+        }
+    }
+
+    private async Task RemoverItemLocal(int idProduto)
+    {
+        var item = NovoPedido.Itens.FirstOrDefault(item => item.IdProduto == idProduto);
+        if (item != null)
+        {
+            NovoPedido.Itens.Remove(item);
+        }
+
+        _errosCriacao.Remove(nameof(NovoPedido.Itens));
+
+        if (GradeItensLocal != null && NovoPedido.Itens.Count > 0)
+        {
+            await GradeItensLocal.RefreshDataAsync();
+        }
+    }
+
+    private async Task Criar(NovoPedidoForm _)
+    {
+        _errosCriacao = new Dictionary<string, string[]>();
+
+        if (NovoPedido.ClienteId <= 0)
+        {
+            _errosCriacao[nameof(NovoPedido.ClienteId)] = new[] { "Selecione o cliente para criar o pedido." };
+        }
+
+        if (!NovoPedido.DataPrevisaoEntrega.HasValue || NovoPedido.DataPrevisaoEntrega.Value == default)
+        {
+            _errosCriacao[nameof(NovoPedido.DataPrevisaoEntrega)] = new[] { "Informe uma data de previsão de entrega válida." };
+        }
+
+        if (NovoPedido.Itens.Count == 0)
+        {
+            _errosCriacao[nameof(NovoPedido.Itens)] = new[] { "Adicione pelo menos um item ao pedido." };
+        }
+
+        if (_errosCriacao.Count > 0)
+        {
+            Notificacoes.Warning("Informe os campos obrigatórios para criar o pedido.");
+            return;
+        }
+
+        var resultado = await Api.PostAsync<PedidoModel>("pedidos", new
+        {
+            ClienteId = NovoPedido.ClienteId,
+            DataPrevisaoEntrega = NovoPedido.DataPrevisaoEntrega?.Date,
+            Itens = NovoPedido.Itens.Select(item => new
+            {
+                item.IdProduto,
+                item.Quantidade,
+                item.ValorUnitario
+            }).ToList()
+        });
+        _errosCriacao = resultado.Errors ?? new Dictionary<string, string[]>();
+        Notificacoes.Resultado(resultado);
+
+        if (!resultado.Success || resultado.Value == null)
+        {
+            return;
+        }
+
+        await AposAlterar.InvokeAsync();
+        DialogService.Close(true);
+        Navigation.NavigateTo(ClienteIdInicial > 0 ? $"/pedidos/{ClienteIdInicial}" : "/pedidos");
+    }
+
+    private async Task SalvarPrevisaoEntrega()
+    {
+        _errosPrevisao = new Dictionary<string, string[]>();
+
+        if (!DataPrevisaoEntregaEdicao.HasValue || DataPrevisaoEntregaEdicao.Value == default)
+        {
+            _errosPrevisao["DataPrevisaoEntrega"] = new[] { "Informe uma data de previsão de entrega válida." };
+            Notificacoes.Warning("Informe uma data de previsão de entrega válida.");
+            return;
+        }
+
+        SalvandoPrevisao = true;
+        try
+        {
+            var resultado = await Api.PutAsync($"pedidos/{IdPedido}/previsao-entrega", new
+            {
+                DataPrevisaoEntrega = DataPrevisaoEntregaEdicao.Value.Date
+            });
+            _errosPrevisao = resultado.Errors ?? new Dictionary<string, string[]>();
+            Notificacoes.Resultado(resultado, "Previsão de entrega");
+
+            if (resultado.Success)
+            {
+                await RecarregarPedidoENotificarAsync();
+            }
+        }
+        finally
+        {
+            SalvandoPrevisao = false;
+        }
+    }
+
+    private sealed class NovoPedidoForm
+    {
+        public int ClienteId { get; set; }
+        public DateTime? DataPrevisaoEntrega { get; set; }
+        public List<ItemPedidoModel> Itens { get; } = new();
+    }
+
+    private async Task AdicionarItem() => await AbrirItem(0);
+
+    private async Task EditarItem(ItemPedidoModel item) => await AbrirItem(item.IdProduto);
+
+    private async Task AbrirItem(int produtoId)
+    {
+        await DialogService.OpenAsync<ItemPedidoFormDialog>(
+            produtoId == 0 ? "Adicionar item" : "Alterar item",
+            new Dictionary<string, object>
+            {
+                [nameof(ItemPedidoFormDialog.IdPedido)] = IdPedido,
+                [nameof(ItemPedidoFormDialog.IdProduto)] = produtoId,
+                [nameof(ItemPedidoFormDialog.AposSalvar)] = EventCallback.Factory.Create(this, RecarregarPedidoENotificarAsync)
+            },
+            new DialogOptions
+            {
+                Width = "520px",
+                Resizable = true,
+                ShowClose = false,
+                CloseDialogOnOverlayClick = false,
+                CloseDialogOnEsc = false
+            });
+    }
+
+    private async Task ExcluirItem(ItemPedidoModel item)
+    {
+        var confirmado = await Confirmacoes.ConfirmarAsync(
+            $"Deseja remover \"{item.Produto?.Nome}\" deste pedido?");
+
+        if (!confirmado)
+        {
+            return;
+        }
+
+        var resultado = await Api.DeleteAsync($"itenspedido/{IdPedido}/{item.IdProduto}");
+        Notificacoes.Resultado(resultado, "Exclusão");
+        if (resultado.Success)
+        {
+            await RecarregarPedidoENotificarAsync();
+        }
+    }
+}

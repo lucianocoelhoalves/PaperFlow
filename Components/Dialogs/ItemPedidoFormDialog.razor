@@ -1,0 +1,142 @@
+@inject IApiClient Api
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+<RadzenTemplateForm TItem="ItemPedidoModel" Data="@Modelo" Submit="Salvar">
+    <div class="pf-form pf-form-grid">
+        <div class="pf-field pf-required pf-col-8 @(TemErro(nameof(Modelo.IdProduto)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Produto">
+                <RadzenDropDown TValue="int" Data="@Produtos"
+                                @bind-Value="Modelo.IdProduto"
+                                ValueProperty="IdProduto" TextProperty="Nome"
+                                 AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" Name="Produto" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.IdProduto))" />
+        </div>
+
+        <div class="pf-field pf-required pf-col-4 @(TemErro(nameof(Modelo.Quantidade)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Quantidade">
+                <RadzenNumeric TValue="int" @bind-Value="Modelo.Quantidade" Min="1" Name="Quantidade"
+                               InputAttributes="@SelecionarAoFoco" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Quantidade))" />
+        </div>
+
+        <div class="pf-field pf-required pf-col-12 @(TemErro(nameof(Modelo.ValorUnitario)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Valor Unitário">
+                <RadzenNumeric TValue="double" @bind-Value="Modelo.ValorUnitario"
+                               Min="0.01m" Step="0.01m" Format="C" Culture="@Cultura" Name="ValorUnitario"
+                               InputAttributes="@SelecionarAoFoco" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.ValorUnitario))" />
+        </div>
+    </div>
+
+    <div class="pf-form-actions">
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Light" Click="@(() => DialogService.Close(false))" />
+        <RadzenButton Text="Salvar" Icon="save" ButtonType="ButtonType.Submit" />
+    </div>
+</RadzenTemplateForm>
+
+@code {
+    private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("pt-BR");
+    private static readonly IReadOnlyDictionary<string, object> SelecionarAoFoco =
+        new Dictionary<string, object> { ["onfocus"] = "this.select()" };
+
+    [Parameter] public int IdPedido { get; set; }
+    [Parameter] public int IdProduto { get; set; }
+    [Parameter] public IEnumerable<int> ProdutosJaAdicionados { get; set; } = Enumerable.Empty<int>();
+    [Parameter] public EventCallback AposSalvar { get; set; }
+    [Parameter] public EventCallback<ItemPedidoModel> AoAdicionar { get; set; }
+
+    private ItemPedidoModel Modelo = new() { Quantidade = 1 };
+    private IReadOnlyList<ProdutoModel> Produtos = new List<ProdutoModel>();
+    private IDictionary<string, string[]> _erros = new Dictionary<string, string[]>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        Produtos = await Api.GetAsync<List<ProdutoModel>>("itenspedido/produtos");
+
+        if (IdProduto > 0)
+        {
+            var atual = await Api.GetAsync<ItemPedidoModel>($"itenspedido/{IdPedido}/{IdProduto}");
+            if (atual != null)
+            {
+                Modelo = atual;
+            }
+        }
+    }
+
+    private string[] Erros(string campo) => _erros.TryGetValue(campo, out var mensagens) ? mensagens : null;
+
+    private bool TemErro(string campo) => Erros(campo) != null;
+
+    private async Task Salvar(ItemPedidoModel item)
+    {
+        if (AoAdicionar.HasDelegate)
+        {
+            var erros = new Dictionary<string, string[]>();
+
+            if (item.IdProduto <= 0)
+            {
+                erros[nameof(item.IdProduto)] = new[] { "Selecione um produto." };
+            }
+            else if (ProdutosJaAdicionados.Contains(item.IdProduto))
+            {
+                erros[nameof(item.IdProduto)] = new[] { "Este produto já foi adicionado ao pedido." };
+            }
+
+            if (item.Quantidade <= 0)
+            {
+                erros[nameof(item.Quantidade)] = new[] { "A quantidade deve ser maior que zero." };
+            }
+
+            if (item.ValorUnitario <= 0)
+            {
+                erros[nameof(item.ValorUnitario)] = new[] { "O valor unitário deve ser maior que zero." };
+            }
+
+            if (erros.Count > 0)
+            {
+                _erros = erros;
+                Notificacoes.Warning("Revise os dados do item.");
+                return;
+            }
+
+            await AoAdicionar.InvokeAsync(new ItemPedidoModel
+            {
+                IdPedido = IdPedido,
+                IdProduto = item.IdProduto,
+                Quantidade = item.Quantidade,
+                ValorUnitario = item.ValorUnitario
+            });
+            DialogService.Close(true);
+            return;
+        }
+
+        item.IdPedido = IdPedido;
+
+        if (item.ValorUnitario <= 0)
+        {
+            _erros = new Dictionary<string, string[]>
+            {
+                [nameof(item.ValorUnitario)] = new[] { "O valor unitário deve ser maior que zero." }
+            };
+            Notificacoes.Warning("Informe um valor unitário maior que zero.");
+            return;
+        }
+
+        var resultado = await Api.PostAsync("itenspedido", item);
+        _erros = resultado.Errors;
+
+        if (!resultado.Success)
+        {
+            Notificacoes.Resultado(resultado);
+            return;
+        }
+
+        Notificacoes.Resultado(resultado);
+        await AposSalvar.InvokeAsync();
+        DialogService.Close(true);
+    }
+}

@@ -1,0 +1,58 @@
+@inject IApiClient Api
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+<RadzenTemplateForm TItem="ClienteModel" Data="@Modelo" Submit="Salvar">
+    <div class="pf-form pf-form-grid">
+        <div class="pf-field pf-required pf-col-12 @(TemErro(nameof(Modelo.Nome)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Nome">
+                <RadzenTextBox @bind-Value="Modelo.Nome" Name="Nome" MaxLength="255" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Nome))" />
+        </div>
+    </div>
+
+    <div class="pf-form-actions">
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Light" Click="@(() => DialogService.Close(false))" />
+        <RadzenButton Text="Salvar" Icon="save" ButtonType="ButtonType.Submit" />
+    </div>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter] public int IdCliente { get; set; }
+    [Parameter] public EventCallback AposSalvar { get; set; }
+
+    private ClienteModel Modelo = new();
+    private IDictionary<string, string[]> _erros = new Dictionary<string, string[]>();
+    private bool Inclusao => IdCliente == 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Inclusao)
+        {
+            Modelo = await Api.GetAsync<ClienteModel>($"clientes/{IdCliente}") ?? new ClienteModel();
+        }
+    }
+
+    private string[] Erros(string campo) => _erros.TryGetValue(campo, out var mensagens) ? mensagens : null;
+
+    private bool TemErro(string campo) => Erros(campo) != null;
+
+    private async Task Salvar(ClienteModel modelo)
+    {
+        var resultado = Inclusao
+            ? await Api.PostAsync("clientes", modelo)
+            : await Api.PutAsync($"clientes/{IdCliente}", modelo);
+        _erros = resultado.Errors;
+
+        Notificacoes.Resultado(resultado);
+
+        if (!resultado.Success)
+        {
+            return;
+        }
+
+        await AposSalvar.InvokeAsync();
+        DialogService.Close(true);
+    }
+}

@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="PaperFlow.csproj">
+    <BuildType Project="Release" />
+  </Project>
+</Solution>

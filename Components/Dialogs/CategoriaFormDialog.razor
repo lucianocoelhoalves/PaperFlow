@@ -1,0 +1,57 @@
+@inject IApiClient Api
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+<RadzenTemplateForm TItem="CategoriaModel" Data="@Modelo" Submit="Salvar">
+    <div class="pf-form pf-form-grid">
+        <div class="pf-field pf-required pf-col-12 @(TemErro(nameof(Modelo.Nome)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Nome">
+                <RadzenTextBox @bind-Value="Modelo.Nome" Name="Nome" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Nome))" />
+        </div>
+    </div>
+
+    <div class="pf-form-actions">
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Light" Click="@(() => DialogService.Close(false))" />
+        <RadzenButton Text="Salvar" Icon="save" ButtonType="ButtonType.Submit" />
+    </div>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter] public int IdCategoria { get; set; }
+    [Parameter] public EventCallback AposSalvar { get; set; }
+
+    private CategoriaModel Modelo = new();
+    private IDictionary<string, string[]> _erros = new Dictionary<string, string[]>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (IdCategoria > 0)
+        {
+            Modelo = await Api.GetAsync<CategoriaModel>($"categorias/{IdCategoria}") ?? new CategoriaModel();
+        }
+    }
+
+    private string[] Erros(string campo) => _erros.TryGetValue(campo, out var mensagens) ? mensagens : null;
+
+    private bool TemErro(string campo) => Erros(campo) != null;
+
+    private async Task Salvar(CategoriaModel modelo)
+    {
+        var resultado = IdCategoria == 0
+            ? await Api.PostAsync("categorias", modelo)
+            : await Api.PutAsync($"categorias/{IdCategoria}", modelo);
+        _erros = resultado.Errors;
+
+        if (!resultado.Success)
+        {
+            Notificacoes.Resultado(resultado);
+            return;
+        }
+
+        Notificacoes.Resultado(resultado);
+        await AposSalvar.InvokeAsync();
+        DialogService.Close(true);
+    }
+}

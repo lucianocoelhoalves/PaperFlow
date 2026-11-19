@@ -1,0 +1,29 @@
+<div class="pf-page-header">
+    <div>
+        @if (!string.IsNullOrWhiteSpace(Modulo))
+        {
+            <p class="pf-page-header__eyebrow">@Modulo</p>
+        }
+        <h1>@Titulo</h1>
+        @if (SubtituloConteudo != null)
+        {
+            <p class="pf-page-header__subtitle">@SubtituloConteudo</p>
+        }
+        else if (!string.IsNullOrWhiteSpace(Subtitulo))
+        {
+            <p class="pf-page-header__subtitle">@Subtitulo</p>
+        }
+    </div>
+    @if (Acoes != null)
+    {
+        <div class="pf-page-header__actions">@Acoes</div>
+    }
+</div>
+
+@code {
+    [Parameter] public string Titulo { get; set; }
+    [Parameter] public string Subtitulo { get; set; }
+    [Parameter] public RenderFragment SubtituloConteudo { get; set; }
+    [Parameter] public string Modulo { get; set; }
+    [Parameter] public RenderFragment Acoes { get; set; }
+}

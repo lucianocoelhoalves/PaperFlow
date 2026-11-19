@@ -1,0 +1,69 @@
+@inherits LayoutComponentBase
+
+<div class="pf-app">
+    <aside class="pf-sidebar @(MenuAberto ? "pf-sidebar--open" : "")" aria-label="Menu principal">
+        <div class="pf-brand">
+            <span class="pf-brand__mark" aria-hidden="true">PF</span>
+            <span class="pf-brand__text">
+                <strong>PaperFlow</strong>
+                <small>Londripaper</small>
+            </span>
+        </div>
+
+        <nav class="pf-nav" aria-label="Navegação principal">
+            <span class="pf-nav__group">GERAL</span>
+            <NavLink class="pf-nav__item" href="" Match="NavLinkMatch.All" @onclick="FecharMenu">
+                <RadzenIcon Icon="dashboard" /><span>Dashboard</span>
+            </NavLink>
+
+            <span class="pf-nav__group">CADASTROS</span>
+            <NavLink class="pf-nav__item" href="categorias" @onclick="FecharMenu">
+                <RadzenIcon Icon="category" /><span>Categorias</span>
+            </NavLink>
+            <NavLink class="pf-nav__item" href="produtos" @onclick="FecharMenu">
+                <RadzenIcon Icon="inventory_2" /><span>Produtos</span>
+            </NavLink>
+            <NavLink class="pf-nav__item" href="clientes" @onclick="FecharMenu">
+                <RadzenIcon Icon="people" /><span>Clientes</span>
+            </NavLink>
+
+            <span class="pf-nav__group">OPERAÇÃO</span>
+            <NavLink class="pf-nav__item" href="pedidos" @onclick="FecharMenu">
+                <RadzenIcon Icon="receipt_long" /><span>Pedidos</span>
+            </NavLink>
+        </nav>
+
+        <div class="pf-sidebar__footer">
+            <RadzenIcon Icon="eco" /><span>Papel para ordenha</span>
+        </div>
+    </aside>
+
+    <div class="pf-backdrop @(MenuAberto ? "pf-backdrop--visible" : "")" @onclick="FecharMenu" aria-hidden="true"></div>
+
+    <div class="pf-main">
+        <header class="pf-topbar">
+            <button type="button" class="pf-icon-button pf-topbar__toggle" @onclick="AlternarMenu" aria-label="Abrir ou recolher menu">
+                <RadzenIcon Icon="menu" />
+            </button>
+            <span class="pf-topbar__brand">PaperFlow</span>
+            <span class="pf-topbar__badge">Londripaper</span>
+        </header>
+
+        <main class="pf-content">@Body</main>
+
+        <footer class="pf-footer">
+            PaperFlow &copy; @DateTime.Now.Year - Dev2deploy
+        </footer>
+    </div>
+</div>
+
+<RadzenComponents @rendermode="InteractiveServer" />
+<RadzenNotification />
+
+@code {
+    private bool MenuAberto;
+
+    private void AlternarMenu() => MenuAberto = !MenuAberto;
+
+    private void FecharMenu() => MenuAberto = false;
+}

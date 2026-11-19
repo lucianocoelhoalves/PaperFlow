@@ -1,0 +1,504 @@
+@page "/"
+@using System.Globalization
+@inject IApiClient Api
+@inject IAppNotificationService Notificacoes
+
+<PageHeader Modulo="Geral" Titulo="Dashboard" Subtitulo="Indicadores reais de pedidos da Londripaper">
+    <Acoes>
+        @if (Periodo == DashboardPeriodo.Hoje)
+        {
+            @if (UltimaAtualizacao.HasValue)
+            {
+                <span class="pf-last-update">Última atualização às @(UltimaAtualizacao.Value.ToString("HH:mm"))</span>
+            }
+            <RadzenButton Icon="refresh" Text="Atualizar" BusyText="Atualizando..."
+                          IsBusy="@Atualizando" Click="CarregarAsync" />
+        }
+    </Acoes>
+</PageHeader>
+
+@if (Carregando)
+{
+    <div class="pf-loading"><span class="pf-spinner"></span>Carregando indicadores...</div>
+}
+else
+{
+    <div class="pf-toolbar">
+        <div class="pf-toolbar__field">
+            <RadzenFormField Text="Período" AllowFloatingLabel="false">
+                <RadzenDropDown TValue="DashboardPeriodo"
+                                Data="@Periodos"
+                                @bind-Value="Periodo"
+                                @bind-Value:after="CarregarAsync"
+                                ValueProperty="Valor"
+                                TextProperty="Texto" />
+            </RadzenFormField>
+        </div>
+        @if (Dados != null)
+        {
+            <span class="pf-badge pf-badge--closed">@Dados.Intervalo.Descricao</span>
+            <span class="pf-badge pf-badge--open">@ResumoAgrupamentoSelecionado</span>
+        }
+    </div>
+
+    <div class="pf-kpi-grid pf-kpi-grid--operacional">
+        <button type="button" class="@ClasseKpi(DashboardPainel.EmAndamento)" @onclick="() => SelecionarPainel(DashboardPainel.EmAndamento)">
+            <div class="pf-kpi__label">Pedidos em andamento</div>
+            <div class="pf-kpi__value pf-kpi__value--compact">@TextoIndicador(Dados?.EmAndamento)</div>
+            <div class="pf-kpi__finance">
+                <span class="pf-kpi__finance-label">Valor total dos pedidos</span>
+                <span class="pf-kpi__finance-value">@FormatarMoeda(Dados?.EmAndamento?.ValorTotal)</span>
+            </div>
+        </button>
+        <button type="button" class="@ClasseKpi(DashboardPainel.Finalizados)" @onclick="() => SelecionarPainel(DashboardPainel.Finalizados)">
+            <div class="pf-kpi__label">Pedidos Finalizados</div>
+            <div class="pf-kpi__value pf-kpi__value--compact">@TextoIndicador(Dados?.Finalizados)</div>
+            <div class="pf-kpi__finance">
+                <span class="pf-kpi__finance-label">Valor total dos pedidos</span>
+                <span class="pf-kpi__finance-value">@FormatarMoeda(Dados?.Finalizados?.ValorTotal)</span>
+            </div>
+        </button>
+        <button type="button" class="@ClasseKpi(DashboardPainel.Entregues)" @onclick="() => SelecionarPainel(DashboardPainel.Entregues)">
+            <div class="pf-kpi__label">Pedidos entregues</div>
+            <div class="pf-kpi__value pf-kpi__value--compact">@TextoIndicador(Dados?.Entregues)</div>
+            <div class="pf-kpi__finance">
+                <span class="pf-kpi__finance-label">Valor total dos pedidos</span>
+                <span class="pf-kpi__finance-value">@FormatarMoeda(Dados?.Entregues?.ValorTotal)</span>
+            </div>
+        </button>
+    </div>
+
+    <div class="pf-kpi-grid pf-kpi-grid--consolidado">
+        <div class="pf-kpi pf-kpi--consolidated">
+            <div class="pf-kpi__label">Valor total dos pedidos</div>
+            <div class="pf-kpi__value">@FormatarMoeda(Dados?.Consolidado?.ValorTotal)</div>
+            <div class="pf-kpi__meta">@TextoIndicador(Dados?.Consolidado)</div>
+        </div>
+    </div>
+
+    <div class="pf-card pf-chart-card">
+        <div class="pf-card__title">
+            <RadzenIcon Icon="bar_chart" /> @TituloGrafico
+            @if (Dados != null)
+            {
+                <span class="pf-chart-total">@ResumoGrafico</span>
+            }
+        </div>
+        @if (Dados == null)
+        {
+            <div class="pf-empty">Não foi possível carregar os dados do gráfico.</div>
+        }
+        else if (!PossuiDadosGrafico)
+        {
+            <div class="pf-empty">@MensagemSemDados</div>
+        }
+        else
+        {
+            <div class="pf-chart-container">
+                <RadzenChart @key="ChaveGrafico"
+                             @ref="Grafico"
+                             Animate="true"
+                             Style="width: 100%; height: 100%;"
+                             SeriesClick="AoClicarSerie"
+                             LegendClick="AoClicarLegenda">
+                    @foreach (var (serie, indice) in SeriesSelecionadas.Select((serie, indice) => (serie, indice)))
+                    {
+                        <RadzenColumnSeries Data="@serie.Pontos"
+                                            CategoryProperty="Rotulo"
+                                            ValueProperty="@serie.ValorPropriedade"
+                                            Title="@serie.Titulo"
+                                            Fill="@CorSerie(indice)">
+                            <ChildContent>
+                                <RadzenSeriesDataLabels Visible="false" />
+                            </ChildContent>
+                            <TooltipTemplate>
+                                <div>@FormatarDadoGrafico(context)</div>
+                            </TooltipTemplate>
+                        </RadzenColumnSeries>
+                    }
+                    <RadzenColumnOptions Radius="4" />
+                    <RadzenCategoryAxis Padding="20">
+                        <RadzenAxisTitle Text="@TituloEixoCategoria" />
+                    </RadzenCategoryAxis>
+                    <RadzenValueAxis Min="0"
+                                     Max="@EixoYMaximo"
+                                     Step="@EixoYPasso"
+                                     Formatter="@FormatarRotuloEixoY">
+                        <RadzenGridLines Visible="true"
+                                         Stroke="#E5E7EB"
+                                         LineType="Radzen.Blazor.LineType.Dashed" />
+                        <RadzenAxisTitle Text="@TituloEixoY" />
+                    </RadzenValueAxis>
+                    <RadzenChartTooltipOptions Visible="true" />
+                    <RadzenLegend Visible="true" Position="Radzen.Blazor.LegendPosition.Right">
+                        <ItemTemplate>
+                            @if (context.Text != "Pacotes")
+                            {
+                                <span class="@ClasseLegenda(context.Text)">@context.Text</span>
+                            }
+                        </ItemTemplate>
+                    </RadzenLegend>
+                </RadzenChart>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("pt-BR");
+
+    private sealed class PeriodoOption
+    {
+        public DashboardPeriodo Valor { get; set; }
+        public string Texto { get; set; }
+    }
+
+    private readonly PeriodoOption[] Periodos =
+    {
+        new() { Valor = DashboardPeriodo.Hoje, Texto = "Hoje" },
+        new() { Valor = DashboardPeriodo.SemanaAtual, Texto = "Semana atual" },
+        new() { Valor = DashboardPeriodo.EsteMes, Texto = "Este mês" },
+        new() { Valor = DashboardPeriodo.MesAnterior, Texto = "Mês anterior" },
+        new() { Valor = DashboardPeriodo.Ultimos3Meses, Texto = "Últimos 3 meses" },
+        new() { Valor = DashboardPeriodo.Ultimos6Meses, Texto = "Últimos 6 meses" },
+        new() { Valor = DashboardPeriodo.AnoAtual, Texto = "Ano atual" }
+    };
+
+    private DashboardPeriodo Periodo { get; set; } = DashboardPeriodo.Hoje;
+    private DashboardPainel PainelSelecionado { get; set; } = DashboardPainel.EmAndamento;
+    private RadzenChart Grafico { get; set; }
+    private string ClienteSelecionado { get; set; }
+    private DashboardPonto UltimoPontoClicado { get; set; }
+    private DashboardData Dados { get; set; }
+    private bool Carregando { get; set; } = true;
+    private bool Atualizando { get; set; }
+    private DateTime? UltimaAtualizacao { get; set; }
+
+    private IReadOnlyList<DashboardSerie> SeriesSelecionadas => PainelSelecionado switch
+    {
+        DashboardPainel.EmAndamento => Dados?.SeriesEmAndamento ?? Array.Empty<DashboardSerie>(),
+        DashboardPainel.Finalizados => Dados?.SerieFinalizados ?? Array.Empty<DashboardSerie>(),
+        DashboardPainel.Entregues => Dados?.SeriesEntregues ?? Array.Empty<DashboardSerie>(),
+        _ => Array.Empty<DashboardSerie>()
+    };
+
+    private IEnumerable<double> ValoresEixoY => SeriesSelecionadas.SelectMany(serie =>
+        serie.Pontos.Select(ponto => serie.ValorPropriedade == "Pacotes" ? ponto.Pacotes : ponto.Quantidade));
+
+    private double EixoYMaximo
+    {
+        get
+        {
+            var maiorValor = ValoresEixoY.DefaultIfEmpty(0).Max();
+            if (maiorValor <= 0)
+            {
+                return 10;
+            }
+
+            var teto = maiorValor * 1.2;
+            var magnitude = Math.Pow(10, Math.Floor(Math.Log10(teto)) - 1);
+            return Math.Round(Math.Floor(teto / magnitude + 1e-9) * magnitude, 10);
+        }
+    }
+
+    private const int LinhasEixoY = 6;
+
+    private double EixoYPasso => EixoYMaximo / (LinhasEixoY - 1.0);
+
+    private bool EhAgrupamentoMensal => Periodo is DashboardPeriodo.Ultimos3Meses or DashboardPeriodo.Ultimos6Meses or DashboardPeriodo.AnoAtual;
+
+    private string ResumoAgrupamentoSelecionado
+    {
+        get
+        {
+            return PainelSelecionado switch
+            {
+                DashboardPainel.EmAndamento => Periodo == DashboardPeriodo.Hoje
+                    ? "Agrupado por hora"
+                    : EhAgrupamentoMensal ? "Agrupado por mês (criação)" : "Agrupado por dia (criação)",
+                DashboardPainel.Entregues => EhAgrupamentoMensal
+                    ? "Agrupado por mês (entrega)"
+                    : "Agrupado por dia (entrega)",
+                DashboardPainel.Finalizados => Dados?.Intervalo.Agrupamento switch
+                {
+                    DashboardAgrupamento.Hora => "Agrupado por hora",
+                    DashboardAgrupamento.Mes => "Agrupado por mês",
+                    _ => "Agrupado por dia"
+                },
+                _ => "Agrupado por dia"
+            };
+        }
+    }
+
+    private string TituloGrafico => PainelSelecionado switch
+    {
+        DashboardPainel.EmAndamento => Periodo == DashboardPeriodo.Hoje
+            ? "Pedidos em andamento por horário"
+            : EhAgrupamentoMensal
+                ? "Pedidos em andamento por mês (criação)"
+                : "Pedidos em andamento por data de criação",
+        DashboardPainel.Entregues => EhAgrupamentoMensal
+            ? "Pedidos entregues por mês (entrega)"
+            : "Pedidos entregues por data de entrega",
+        _ => Periodo == DashboardPeriodo.Hoje
+            ? "Pedidos finalizados por horário"
+            : "Pedidos finalizados por período"
+    };
+
+    private string TituloEixoCategoria => PainelSelecionado switch
+    {
+        DashboardPainel.EmAndamento => Periodo == DashboardPeriodo.Hoje
+            ? "Horário"
+            : EhAgrupamentoMensal ? "Mês da Data de Criação" : "Data de Criação",
+        DashboardPainel.Entregues => EhAgrupamentoMensal
+            ? "Mês da Data de Entrega"
+            : "Data de Entrega",
+        _ => Dados?.Intervalo.Agrupamento switch
+        {
+            DashboardAgrupamento.Hora => "Horário",
+            DashboardAgrupamento.Mes => "Mês",
+            _ => "Dia"
+        }
+    };
+
+    private string TituloEixoY => PainelSelecionado == DashboardPainel.Finalizados ? "Quantidade" : "Quantidade de pacotes";
+
+    private DashboardIndicador IndicadorGraficoSelecionado
+    {
+        get
+        {
+            var pontos = SeriesSelecionadas
+                .Where(serie => serie.ExibirLegenda)
+                .SelectMany(serie => serie.Pontos)
+                .ToList();
+            return new DashboardIndicador
+            {
+                Pedidos = (int)pontos.Sum(p => p.Quantidade),
+                Pacotes = (int)pontos.Sum(p => p.Pacotes)
+            };
+        }
+    }
+
+    private string ResumoGrafico => $"Total do gráfico: {TextoIndicador(IndicadorGraficoSelecionado)}";
+
+    private string MensagemSemDados =>
+        "Não há dados a serem exibidos para este indicador no período selecionado.";
+
+    private bool PossuiDadosGrafico => SeriesSelecionadas
+        .Where(serie => serie.ExibirLegenda)
+        .Any(serie => serie.Pontos.Any(ponto => ponto.Quantidade > 0 || ponto.Pacotes > 0));
+
+    private string ChaveGrafico => $"{Periodo}-{PainelSelecionado}-{PossuiDadosGrafico}-{Dados?.Intervalo.Inicio:o}-{Dados?.Intervalo.FimExclusivo:o}";
+
+    protected override async Task OnInitializedAsync() => await CarregarAsync();
+
+    private void SelecionarPainel(DashboardPainel painel)
+    {
+        PainelSelecionado = painel;
+        ClienteSelecionado = null;
+        UltimoPontoClicado = null;
+    }
+
+    private async Task AoClicarSerie(SeriesClickEventArgs args)
+    {
+        UltimoPontoClicado = args.Data as DashboardPonto;
+        AlternarCliente(args.Title);
+        await MostrarTooltip(args.Title, UltimoPontoClicado);
+    }
+
+    private async Task AoClicarLegenda(LegendClickEventArgs args)
+    {
+        args.IsVisible = true;
+        AlternarCliente(args.Title);
+        if (ClienteSelecionado == args.Title)
+        {
+            await MostrarTooltip(args.Title, null);
+        }
+    }
+
+    private void AlternarCliente(string titulo)
+    {
+        if (string.IsNullOrWhiteSpace(titulo))
+        {
+            return;
+        }
+
+        ClienteSelecionado = ClienteSelecionado == titulo ? null : titulo;
+    }
+
+    private async Task MostrarTooltip(string titulo, DashboardPonto ponto)
+    {
+        if (Grafico == null || string.IsNullOrWhiteSpace(titulo))
+        {
+            return;
+        }
+
+        var serieGrafico = Grafico.GetSeries().FirstOrDefault(serie => serie.GetTitle() == titulo);
+        if (serieGrafico == null)
+        {
+            return;
+        }
+
+        var serieModelo = SeriesSelecionadas.FirstOrDefault(serie => serie.Titulo == titulo);
+        var dado = ponto ?? ObterPontoParaTooltip(serieModelo);
+        if (dado == null)
+        {
+            return;
+        }
+
+        await Grafico.DisplayTooltipFor(serieGrafico, dado);
+    }
+
+    private DashboardPonto ObterPontoParaTooltip(DashboardSerie serie)
+    {
+        if (serie == null)
+        {
+            return null;
+        }
+
+        if (UltimoPontoClicado != null && serie.Pontos.Contains(UltimoPontoClicado))
+        {
+            return UltimoPontoClicado;
+        }
+
+        return serie.Pontos.LastOrDefault(ponto => ponto.Quantidade > 0 || ponto.Pacotes > 0)
+            ?? serie.Pontos.FirstOrDefault();
+    }
+
+    private string CorSerie(int indice)
+    {
+        if (string.IsNullOrEmpty(ClienteSelecionado))
+        {
+            return null;
+        }
+
+        var serie = SeriesSelecionadas.ElementAtOrDefault(indice);
+        var cor = $"var(--rz-series-{(indice % 24) + 1})";
+        if (serie == null || serie.Titulo == ClienteSelecionado)
+        {
+            return cor;
+        }
+
+        return $"color-mix(in srgb, {cor} 35%, transparent)";
+    }
+
+    private string ClasseLegenda(string titulo)
+    {
+        if (string.IsNullOrEmpty(ClienteSelecionado))
+        {
+            return string.Empty;
+        }
+
+        return titulo == ClienteSelecionado
+            ? "pf-legenda-item--selecionado"
+            : "pf-legenda-item--atenuado";
+    }
+
+    private static string TextoIndicador(DashboardIndicador indicador)
+    {
+        indicador ??= new DashboardIndicador();
+        var pedidos = indicador.Pedidos == 1 ? "pedido" : "pedidos";
+        var pacotes = indicador.Pacotes == 1 ? "pacote" : "pacotes";
+        return $"{indicador.Pedidos} {pedidos} / {indicador.Pacotes} {pacotes}";
+    }
+
+    private static string FormatarMoeda(double? valor) => (valor ?? 0).ToString("C2", Cultura);
+
+    private static string FormatarNumeroExato(double valor) => valor.ToString("N0", Cultura);
+
+    private static string FormatarRotuloEixoY(object value)
+    {
+        if (value is not double numero)
+        {
+            return value?.ToString() ?? string.Empty;
+        }
+
+        if (numero >= 1_000_000)
+        {
+            return $"{(numero / 1_000_000).ToString("0.#", CultureInfo.InvariantCulture)}M";
+        }
+
+        if (numero >= 1_000)
+        {
+            return $"{(numero / 1_000).ToString("0.#", CultureInfo.InvariantCulture)}k";
+        }
+
+        return numero.ToString("0.#", CultureInfo.InvariantCulture);
+    }
+
+    private static string FormatarDadoGrafico(object item)
+    {
+        var ponto = item as DashboardPonto;
+        if (ponto == null)
+        {
+            var prop = item?.GetType().GetProperty("Data")
+                ?? item?.GetType().GetProperty("DataItem")
+                ?? item?.GetType().GetProperty("Item");
+            ponto = prop?.GetValue(item) as DashboardPonto;
+        }
+
+        if (ponto == null || (ponto.Quantidade <= 0 && ponto.Pacotes <= 0))
+        {
+            return string.Empty;
+        }
+
+        var quantidadePacotes = $"{FormatarNumeroExato(ponto.Pacotes)} {(ponto.Pacotes == 1 ? "pacote" : "pacotes")}";
+        if (!string.IsNullOrWhiteSpace(ponto.Cliente))
+        {
+            return $"{ponto.Referencia} · {ponto.Cliente} · {quantidadePacotes}";
+        }
+
+        var quantidadePedidos = $"{FormatarNumeroExato(ponto.Quantidade)} {(ponto.Quantidade == 1 ? "pedido" : "pedidos")}";
+        return $"{ponto.Referencia} · {quantidadePedidos} · {quantidadePacotes}";
+    }
+
+    private string ClasseKpi(DashboardPainel painel)
+    {
+        var classes = "pf-kpi pf-kpi--selectable";
+        if (painel == PainelSelecionado)
+        {
+            classes += " pf-kpi--selected";
+        }
+
+        classes += painel switch
+        {
+            DashboardPainel.EmAndamento => " pf-kpi--open",
+            DashboardPainel.Finalizados => " pf-kpi--future",
+            DashboardPainel.Entregues => " pf-kpi--delivered",
+            _ => " pf-kpi--closed"
+        };
+
+        return classes;
+    }
+
+    private async Task CarregarAsync()
+    {
+        if (Atualizando)
+        {
+            return;
+        }
+
+        Atualizando = true;
+        Carregando = true;
+        ClienteSelecionado = null;
+        UltimoPontoClicado = null;
+        try
+        {
+            Dados = await Api.GetAsync<DashboardData>($"dashboard?periodo={(int)Periodo}");
+            if (Dados != null)
+            {
+                UltimaAtualizacao = PaperFlowTime.Now;
+            }
+        }
+        catch (Exception)
+        {
+            Notificacoes.Error("Não foi possível carregar os dados do dashboard.");
+            Dados = null;
+        }
+        finally
+        {
+            Carregando = false;
+            Atualizando = false;
+        }
+    }
+}

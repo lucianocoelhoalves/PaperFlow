@@ -1,0 +1,86 @@
+@inject IApiClient Api
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+<RadzenTemplateForm TItem="EntregaFormModel" Data="@Formulario" Submit="Salvar">
+    <div class="pf-form pf-form-grid">
+        <p class="pf-col-12">Confirme a data de entrega do pedido <strong>#@PedidoId </strong>?</p>
+        <div class="pf-field pf-required pf-col-12 @(Erros("DataEntrega") != null ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Data entrega">
+                <RadzenDatePicker TValue="DateTime?" @bind-Value="Formulario.DataEntrega"
+                                  DateFormat="dd/MM/yyyy" Name="DataEntrega" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros("DataEntrega")" />
+        </div>
+    </div>
+
+    <div class="pf-form-actions">
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Light"
+                      ButtonType="ButtonType.Button" Click="@(() => DialogService.Close(false))" />
+        <RadzenButton Text="Registrar entrega" Icon="local_shipping" ButtonType="ButtonType.Submit"
+                      IsBusy="@Salvando" Disabled="@Salvando" />
+    </div>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter] public int PedidoId { get; set; }
+    [Parameter] public DateTime? DataPrevisaoEntrega { get; set; }
+    [Parameter] public EventCallback AposSalvar { get; set; }
+
+    private EntregaFormModel Formulario = new();
+    private IDictionary<string, string[]> _erros = new Dictionary<string, string[]>();
+    private bool Salvando;
+
+    protected override void OnInitialized()
+    {
+        Formulario.DataEntrega = DataPrevisaoEntrega;
+    }
+
+    private string[] Erros(string campo) => _erros.TryGetValue(campo, out var mensagens) ? mensagens : null;
+
+    private async Task Salvar(EntregaFormModel _)
+    {
+        if (Salvando)
+            return;
+
+        var dataEntrega = Formulario.DataEntrega;
+
+        if (!dataEntrega.HasValue || dataEntrega.Value == default)
+        {
+            _erros = new Dictionary<string, string[]>
+            {
+                ["DataEntrega"] = new[] { "Informe uma data de entrega válida." }
+            };
+            return;
+        }
+
+        _erros = new Dictionary<string, string[]>();
+
+        Salvando = true;
+        try
+        {
+            var resultado = await Api.PostAsync(
+                $"pedidos/{PedidoId}/entregar",
+                new { DataEntrega = dataEntrega.Value.Date });
+
+            _erros = resultado.Errors ?? new Dictionary<string, string[]>();
+
+            Notificacoes.Resultado(resultado, "Entrega");
+
+            if (!resultado.Success)
+                return;
+
+            await AposSalvar.InvokeAsync();
+            DialogService.Close(true);
+        }
+        finally
+        {
+            Salvando = false;
+        }
+    }
+
+    private sealed class EntregaFormModel
+    {
+        public DateTime? DataEntrega { get; set; }
+    }
+}

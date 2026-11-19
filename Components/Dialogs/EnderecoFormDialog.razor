@@ -1,0 +1,150 @@
+@using System.Net.Http.Json
+@inject IApiClient Api
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+@inject IHttpClientFactory HttpClientFactory
+
+<RadzenTemplateForm TItem="EnderecoModel" Data="@Modelo" Submit="Salvar">
+    <div class="pf-form pf-form-grid">
+        <div class="pf-field pf-required pf-col-4 @(TemErro(nameof(Modelo.CEP)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="CEP">
+                <RadzenTextBox @bind-Value="Modelo.CEP" Name="CEP"
+                               Change="@(async _ => await ConsultarCepAsync())" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.CEP))" />
+        </div>
+
+        <div class="pf-field pf-required pf-col-8 @(TemErro(nameof(Modelo.Logradouro)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Logradouro">
+                <RadzenTextBox @bind-Value="Modelo.Logradouro" Name="Logradouro" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Logradouro))" />
+        </div>
+
+        <div class="pf-field pf-required pf-col-4 @(TemErro(nameof(Modelo.Numero)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Número">
+                <RadzenTextBox @bind-Value="Modelo.Numero" Name="Numero" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Numero))" />
+        </div>
+
+        <div class="pf-field pf-col-4">
+            <RadzenFormField Text="Complemento">
+                <RadzenTextBox @bind-Value="Modelo.Complemento" Name="Complemento" />
+            </RadzenFormField>
+        </div>
+
+        <div class="pf-field pf-required pf-col-4 @(TemErro(nameof(Modelo.Bairro)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Bairro">
+                <RadzenTextBox @bind-Value="Modelo.Bairro" Name="Bairro" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Bairro))" />
+        </div>
+
+        <div class="pf-field pf-required pf-col-8 @(TemErro(nameof(Modelo.Cidade)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Cidade">
+                <RadzenTextBox @bind-Value="Modelo.Cidade" Name="Cidade" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Cidade))" />
+        </div>
+
+        <div class="pf-field pf-required pf-col-4 @(TemErro(nameof(Modelo.Estado)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Estado">
+                <RadzenTextBox @bind-Value="Modelo.Estado" Name="Estado" MaxLength="2" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Estado))" />
+        </div>
+
+        <div class="pf-field pf-col-8">
+            <RadzenFormField Text="Referência">
+                <RadzenTextBox @bind-Value="Modelo.Referencia" Name="Referencia" />
+            </RadzenFormField>
+        </div>
+
+        <div class="pf-field pf-col-12">
+            <RadzenCheckBox @bind-Value="Modelo.Selecionado" Name="Selecionado" />
+            <RadzenLabel Text="Tornar este endereço o padrão" Component="Selecionado" />
+        </div>
+    </div>
+
+    <div class="pf-form-actions">
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Light" Click="@(() => DialogService.Close(false))" />
+        <RadzenButton Text="Salvar" Icon="save" ButtonType="ButtonType.Submit" />
+    </div>
+</RadzenTemplateForm>
+
+@code {
+    private sealed class ViaCepResponse
+    {
+        public string Logradouro { get; set; }
+        public string Bairro { get; set; }
+        public string Localidade { get; set; }
+        public string Uf { get; set; }
+        public bool Erro { get; set; }
+    }
+
+    [Parameter] public int ClienteId { get; set; }
+    [Parameter] public int EnderecoId { get; set; }
+    [Parameter] public EventCallback AposSalvar { get; set; }
+
+    private EnderecoModel Modelo = new();
+    private IDictionary<string, string[]> _erros = new Dictionary<string, string[]>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (EnderecoId > 0)
+        {
+            Modelo = await Api.GetAsync<EnderecoModel>($"enderecos/{ClienteId}/{EnderecoId}") ?? new EnderecoModel();
+        }
+    }
+
+    private string[] Erros(string campo) => _erros.TryGetValue(campo, out var mensagens) ? mensagens : null;
+
+    private bool TemErro(string campo) => Erros(campo) != null;
+
+    private async Task ConsultarCepAsync()
+    {
+        var digitos = new string((Modelo.CEP ?? string.Empty).Where(char.IsDigit).ToArray());
+        if (digitos.Length != 8)
+        {
+            return;
+        }
+
+        try
+        {
+            var http = HttpClientFactory.CreateClient();
+            var resposta = await http.GetFromJsonAsync<ViaCepResponse>($"https://viacep.com.br/ws/{digitos}/json/");
+
+            if (resposta == null || resposta.Erro)
+            {
+                Notificacoes.Warning("CEP não encontrado.");
+                return;
+            }
+
+            Modelo.Logradouro = resposta.Logradouro;
+            Modelo.Bairro = resposta.Bairro;
+            Modelo.Cidade = resposta.Localidade;
+            Modelo.Estado = resposta.Uf;
+        }
+        catch (HttpRequestException)
+        {
+            Notificacoes.Error("Não foi possível consultar o CEP.");
+        }
+    }
+
+    private async Task Salvar(EnderecoModel modelo)
+    {
+        var resultado = await Api.PostAsync($"enderecos/cliente/{ClienteId}", modelo);
+        _erros = resultado.Errors;
+
+        if (!resultado.Success)
+        {
+            Notificacoes.Resultado(resultado);
+            return;
+        }
+
+        Notificacoes.Resultado(resultado);
+        await AposSalvar.InvokeAsync();
+        DialogService.Close(true);
+    }
+}

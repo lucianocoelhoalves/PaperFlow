@@ -1,0 +1,150 @@
+@page "/enderecos/{ClienteId:int}"
+@inject IApiClient Api
+@inject IConfirmService Confirmacoes
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+@inject NavigationManager Navigation
+
+<PageHeader Modulo="Cadastros / Clientes" Titulo="Endereços">
+    <SubtituloConteudo>
+        Endereços de <strong>@(Cliente?.Nome?.ToUpperInvariant() ?? "CLIENTE")</strong>
+    </SubtituloConteudo>
+    <Acoes>
+        <RadzenButton Text="Voltar" Icon="arrow_back" ButtonStyle="ButtonStyle.Light"
+                      Click="@(() => Navigation.NavigateTo("/clientes"))" />
+        <RadzenButton Icon="add" Text="Novo endereço" Click="Novo" />
+    </Acoes>
+</PageHeader>
+
+@if (Carregando)
+{
+    <div class="pf-loading"><span class="pf-spinner"></span>Carregando endereços...</div>
+}
+else if (Itens == null || Itens.Count == 0)
+{
+    <div class="pf-empty">Este cliente ainda não possui endereços cadastrados.</div>
+}
+else
+{
+    <div class="pf-grid-wrap">
+        <RadzenDataGrid Data="@Itens" TItem="EnderecoModel" class="pf-grid"
+                        Style="width: 100%;"
+                        AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowSorting="true" AllowPaging="true"
+                        AllowColumnResize="true"
+                        PageSize="10" FilterMode="FilterMode.Simple" Responsive="true">
+            <Columns>
+                <RadzenDataGridColumn TItem="EnderecoModel" Property="Logradouro" Title="Logradouro" MinWidth="200px" />
+                <RadzenDataGridColumn TItem="EnderecoModel" Property="Numero" Title="Nº" Width="80px"
+                                      TextAlign="TextAlign.Center" CssClass="col-no-truncate" />
+                <RadzenDataGridColumn TItem="EnderecoModel" Property="Bairro" Title="Bairro" Width="140px" />
+                <RadzenDataGridColumn TItem="EnderecoModel" Property="Cidade" Title="Cidade" Width="140px" />
+                <RadzenDataGridColumn TItem="EnderecoModel" Property="Estado" Title="UF" Width="70px"
+                                      TextAlign="TextAlign.Center" CssClass="col-no-truncate" />
+                <RadzenDataGridColumn TItem="EnderecoModel" Property="CEP" Title="CEP" Width="110px"
+                                      TextAlign="TextAlign.Center" CssClass="col-no-truncate" />
+                <RadzenDataGridColumn TItem="EnderecoModel" Property="Selecionado" Title="Padrão" Width="100px"
+                                      TextAlign="TextAlign.Center">
+                    <Template Context="item">
+                        @if (item.Selecionado)
+                        {
+                            <span class="pf-badge pf-badge--closed">Sim</span>
+                        }
+                        else
+                        {
+                            <span class="pf-badge pf-badge--open">Não</span>
+                        }
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn TItem="EnderecoModel" Title="Ações" Width="115px"
+                                      CssClass="col-acoes col-acoes--2"
+                                      Filterable="false" Sortable="false" TextAlign="TextAlign.Left">
+                    <Template Context="item">
+                        <div class="pf-actions">
+                            <span title="Editar endereço">
+                                <RadzenButton Icon="edit" Size="ButtonSize.Small"
+                                              ButtonStyle="ButtonStyle.Info"
+                                              Click="@(() => Editar(item.IdEndereco))" />
+                            </span>
+                            <span title="Excluir endereço">
+                                <RadzenButton Icon="delete" Size="ButtonSize.Small"
+                                              ButtonStyle="ButtonStyle.Danger"
+                                              Click="@(() => Excluir(item))" />
+                            </span>
+                        </div>
+                    </Template>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+    </div>
+}
+
+@code {
+    [Parameter] public int ClienteId { get; set; }
+
+    private ClienteModel Cliente;
+    private IReadOnlyList<EnderecoModel> Itens = new List<EnderecoModel>();
+    private bool Carregando = true;
+
+    protected override async Task OnInitializedAsync() => await CarregarAsync();
+
+    private async Task CarregarAsync()
+    {
+        Carregando = true;
+        try
+        {
+            Cliente = await Api.GetAsync<ClienteModel>($"enderecos/cliente/{ClienteId}/dados");
+            Itens = await Api.GetAsync<List<EnderecoModel>>($"enderecos/cliente/{ClienteId}");
+        }
+        catch (Exception)
+        {
+            Notificacoes.Error("Não foi possível carregar os endereços.");
+            Itens = new List<EnderecoModel>();
+        }
+        finally
+        {
+            Carregando = false;
+        }
+    }
+
+    private async Task Novo() => await AbrirFormulario(0);
+
+    private async Task Editar(int id) => await AbrirFormulario(id);
+
+    private async Task AbrirFormulario(int id)
+    {
+        await DialogService.OpenAsync<EnderecoFormDialog>(
+            id == 0 ? "Novo endereço" : "Alterar endereço",
+            new Dictionary<string, object>
+            {
+                [nameof(EnderecoFormDialog.ClienteId)] = ClienteId,
+                [nameof(EnderecoFormDialog.EnderecoId)] = id,
+                [nameof(EnderecoFormDialog.AposSalvar)] = EventCallback.Factory.Create(this, CarregarAsync)
+            },
+            new DialogOptions
+            {
+                Width = "760px",
+                Resizable = true,
+                ShowClose = false,
+                CloseDialogOnOverlayClick = false,
+                CloseDialogOnEsc = false
+            });
+    }
+
+    private async Task Excluir(EnderecoModel endereco)
+    {
+        var confirmado = await Confirmacoes.ConfirmarAsync(
+            $"Deseja realmente excluir o endereço \"{endereco.EnderecoCompleto}\"?");
+
+        if (!confirmado)
+        {
+            return;
+        }
+
+        var resultado = await Api.DeleteAsync($"enderecos/cliente/{ClienteId}/{endereco.IdEndereco}");
+        Notificacoes.Resultado(resultado, "Exclusão");
+        if (resultado.Success)
+        {
+            await CarregarAsync();
+        }
+    }
+}

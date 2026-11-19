@@ -1,0 +1,70 @@
+@inject IApiClient Api
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+<RadzenTemplateForm TItem="ProdutoModel" Data="@Modelo" Submit="Salvar">
+    <div class="pf-form pf-form-grid">
+        <div class="pf-field pf-required pf-col-12 @(TemErro(nameof(Modelo.Nome)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Nome do produto">
+                <RadzenTextBox @bind-Value="Modelo.Nome" Name="Nome" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Nome))" />
+        </div>
+
+        <div class="pf-field pf-required pf-col-6 @(TemErro(nameof(Modelo.IdCategoria)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Categoria">
+                <RadzenDropDown TValue="int" Data="@Categorias"
+                                @bind-Value="Modelo.IdCategoria"
+                                ValueProperty="IdCategoria" TextProperty="Nome"
+                                AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" Name="Categoria" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.IdCategoria))" />
+        </div>
+
+    </div>
+
+    <div class="pf-form-actions">
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Light" Click="@(() => DialogService.Close(false))" />
+        <RadzenButton Text="Salvar" Icon="save" ButtonType="ButtonType.Submit" />
+    </div>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter] public int IdProduto { get; set; }
+    [Parameter] public EventCallback AposSalvar { get; set; }
+
+    private ProdutoModel Modelo = new();
+    private IReadOnlyList<CategoriaModel> Categorias = new List<CategoriaModel>();
+    private IDictionary<string, string[]> _erros = new Dictionary<string, string[]>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        Categorias = await Api.GetAsync<List<CategoriaModel>>("produtos/categorias");
+        if (IdProduto > 0)
+        {
+            Modelo = await Api.GetAsync<ProdutoModel>($"produtos/{IdProduto}") ?? new ProdutoModel();
+        }
+    }
+
+    private string[] Erros(string campo) => _erros.TryGetValue(campo, out var mensagens) ? mensagens : null;
+
+    private bool TemErro(string campo) => Erros(campo) != null;
+
+    private async Task Salvar(ProdutoModel modelo)
+    {
+        var resultado = IdProduto == 0
+            ? await Api.PostAsync("produtos", modelo)
+            : await Api.PutAsync($"produtos/{IdProduto}", modelo);
+        _erros = resultado.Errors;
+
+        if (!resultado.Success)
+        {
+            Notificacoes.Resultado(resultado);
+            return;
+        }
+
+        Notificacoes.Resultado(resultado);
+        await AposSalvar.InvokeAsync();
+        DialogService.Close(true);
+    }
+}

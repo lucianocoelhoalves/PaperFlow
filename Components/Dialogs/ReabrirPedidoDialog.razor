@@ -1,0 +1,82 @@
+@inject IApiClient Api
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+<RadzenTemplateForm TItem="ReabrirPedidoFormModel" Data="@Formulario" Submit="Salvar">
+    <div class="pf-form pf-form-grid">
+        <p class="pf-col-12">Deseja reabrir o pedido <strong>#@PedidoId</strong>?</p>
+        <p class="pf-col-12">Esta operação retornará o pedido para <strong>Em aberto</strong>. A data de entrega será removida e a previsão de entrega será preservada.</p>
+        <div class="pf-field pf-required pf-col-12 @(Erros("Motivo") != null ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Motivo da reabertura">
+                <RadzenTextBox @bind-Value="Formulario.Motivo" Name="Motivo" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros("Motivo")" />
+        </div>
+    </div>
+
+    <div class="pf-form-actions">
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Light"
+                      ButtonType="ButtonType.Button" Click="@(() => DialogService.Close(false))" />
+        <RadzenButton Text="Reabrir pedido" Icon="undo" ButtonStyle="ButtonStyle.Warning"
+                      ButtonType="ButtonType.Submit" IsBusy="@Salvando" Disabled="@Salvando" />
+    </div>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter] public int PedidoId { get; set; }
+    [Parameter] public EventCallback AposReabrir { get; set; }
+
+    private ReabrirPedidoFormModel Formulario = new();
+    private IDictionary<string, string[]> _erros = new Dictionary<string, string[]>();
+    private bool Salvando;
+
+    private string[] Erros(string campo) => _erros.TryGetValue(campo, out var mensagens) ? mensagens : null;
+
+    private async Task Salvar(ReabrirPedidoFormModel _)
+    {
+        if (Salvando)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(Formulario.Motivo))
+        {
+            _erros = new Dictionary<string, string[]>
+            {
+                ["Motivo"] = new[] { "Informe o motivo da reabertura." }
+            };
+            return;
+        }
+
+        _erros = new Dictionary<string, string[]>();
+
+        Salvando = true;
+        try
+        {
+            var resultado = await Api.PostAsync(
+                $"pedidos/{PedidoId}/reabrir",
+                new { Motivo = Formulario.Motivo });
+
+            _erros = resultado.Errors ?? new Dictionary<string, string[]>();
+
+            Notificacoes.Resultado(resultado, "Reabertura");
+
+            if (!resultado.Success)
+            {
+                return;
+            }
+
+            await AposReabrir.InvokeAsync();
+            DialogService.Close(true);
+        }
+        finally
+        {
+            Salvando = false;
+        }
+    }
+
+    private sealed class ReabrirPedidoFormModel
+    {
+        public string Motivo { get; set; }
+    }
+}

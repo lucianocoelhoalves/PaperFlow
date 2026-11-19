@@ -1,0 +1,126 @@
+@page "/clientes"
+@inject IApiClient Api
+@inject IConfirmService Confirmacoes
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+@inject NavigationManager Navigation
+
+<PageHeader Modulo="Cadastros" Titulo="Clientes" Subtitulo="Produtores atendidos pela Londripaper">
+    <Acoes>
+        <RadzenButton Icon="add" Text="Novo cliente" Click="Novo" />
+    </Acoes>
+</PageHeader>
+
+@if (Carregando)
+{
+    <div class="pf-loading"><span class="pf-spinner"></span>Carregando clientes...</div>
+}
+else if (Itens == null || Itens.Count == 0)
+{
+    <div class="pf-empty">Não há clientes cadastrados.</div>
+}
+else
+{
+    <div class="pf-grid-wrap">
+        <RadzenDataGrid Data="@Itens" TItem="ClienteModel" class="pf-grid"
+                        Style="width: 100%;"
+                        AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowSorting="true" AllowPaging="true"
+                        AllowColumnResize="true"
+                        PageSize="10" FilterMode="FilterMode.Simple" Responsive="true"
+                        EmptyText="Nenhum cliente encontrado.">
+            <Columns>
+                <RadzenDataGridColumn TItem="ClienteModel" Property="Nome" Title="Nome" MinWidth="200px" />
+                <RadzenDataGridColumn TItem="ClienteModel" Title="Ações" Width="155px"
+                                      CssClass="col-acoes col-acoes--3"
+                                      Filterable="false" Sortable="false" TextAlign="TextAlign.Left">
+                    <Template Context="item">
+                        <div class="pf-actions">
+                            <span title="Ver pedidos do cliente">
+                                <RadzenButton Icon="receipt_long" Size="ButtonSize.Small"
+                                              ButtonStyle="ButtonStyle.Success"
+                                              Click="@(() => Navigation.NavigateTo($"/pedidos/{item.IdUsuario}"))" />
+                            </span>
+                            <span title="Editar cliente">
+                                <RadzenButton Icon="edit" Size="ButtonSize.Small"
+                                              ButtonStyle="ButtonStyle.Info"
+                                              Click="@(() => Editar(item.IdUsuario))" />
+                            </span>
+                            <span title="@(item.PodeExcluir ? "Excluir cliente" : "Existem pedidos ou endereços vinculados")">
+                                <RadzenButton Icon="delete" Size="ButtonSize.Small"
+                                              ButtonStyle="ButtonStyle.Danger"
+                                              Disabled="@(!item.PodeExcluir)"
+                                              Click="@(() => Excluir(item))" />
+                            </span>
+                        </div>
+                    </Template>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<ClienteModel> Itens = new List<ClienteModel>();
+    private bool Carregando = true;
+
+    protected override async Task OnInitializedAsync() => await CarregarAsync();
+
+    private async Task CarregarAsync()
+    {
+        Carregando = true;
+        try
+        {
+            Itens = await Api.GetAsync<List<ClienteModel>>("clientes");
+        }
+        catch (Exception)
+        {
+            Notificacoes.Error("Não foi possível carregar os clientes.");
+            Itens = new List<ClienteModel>();
+        }
+        finally
+        {
+            Carregando = false;
+        }
+    }
+
+    private async Task Novo() => await AbrirFormulario(0);
+
+    private async Task Editar(int id) => await AbrirFormulario(id);
+
+    private async Task AbrirFormulario(int id)
+    {
+        await DialogService.OpenAsync<ClienteFormDialog>(
+            id == 0 ? "Novo cliente" : "Alterar cliente",
+            new Dictionary<string, object>
+            {
+                [nameof(ClienteFormDialog.IdCliente)] = id,
+                [nameof(ClienteFormDialog.AposSalvar)] = EventCallback.Factory.Create(this, CarregarAsync)
+            },
+            new DialogOptions
+            {
+                Width = "680px",
+                Resizable = true,
+                ShowClose = false,
+                CloseDialogOnOverlayClick = false,
+                CloseDialogOnEsc = false
+            });
+    }
+
+    private async Task Excluir(ClienteModel cliente)
+    {
+        var confirmado = await Confirmacoes.ConfirmarAsync(
+            $"Deseja realmente excluir o cliente \"{cliente.Nome}\"?");
+
+        if (!confirmado)
+        {
+            return;
+        }
+
+        var resultado = await Api.DeleteAsync($"clientes/{cliente.IdUsuario}");
+        Notificacoes.Resultado(resultado, "Exclusão");
+        if (resultado.Success)
+        {
+            await CarregarAsync();
+        }
+    }
+}

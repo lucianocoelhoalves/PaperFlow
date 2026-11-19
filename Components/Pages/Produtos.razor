@@ -1,0 +1,121 @@
+@page "/produtos"
+@inject IApiClient Api
+@inject IConfirmService Confirmacoes
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+<PageHeader Modulo="Cadastros" Titulo="Produtos" Subtitulo="Itens de papel destinados aos pedidos de ordenha">
+    <Acoes>
+        <RadzenButton Icon="add" Text="Novo produto" Click="Novo" />
+    </Acoes>
+</PageHeader>
+
+@if (Carregando)
+{
+    <div class="pf-loading"><span class="pf-spinner"></span>Carregando produtos...</div>
+}
+else if (Itens == null || Itens.Count == 0)
+{
+    <div class="pf-empty">Não há produtos cadastrados.</div>
+}
+else
+{
+    <div class="pf-grid-wrap">
+        <RadzenDataGrid Data="@Itens" TItem="ProdutoModel" class="pf-grid"
+                        Style="width: 100%;"
+                        AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowSorting="true" AllowPaging="true"
+                        AllowColumnResize="true"
+                        PageSize="10" FilterMode="FilterMode.Simple" Responsive="true"
+                        EmptyText="Nenhum produto encontrado.">
+            <Columns>
+                <RadzenDataGridColumn TItem="ProdutoModel" Property="Nome" Title="Produto" MinWidth="200px" />
+                <RadzenDataGridColumn TItem="ProdutoModel" Property="Categoria.Nome" Title="Categoria" Width="150px" />
+                <RadzenDataGridColumn TItem="ProdutoModel" Title="Ações" Width="115px"
+                                      CssClass="col-acoes col-acoes--2"
+                                      Filterable="false" Sortable="false" TextAlign="TextAlign.Left">
+                    <Template Context="item">
+                        <div class="pf-actions">
+                            <span title="Editar produto">
+                                <RadzenButton Icon="edit" Size="ButtonSize.Small"
+                                              ButtonStyle="ButtonStyle.Info"
+                                              Click="@(() => Editar(item.IdProduto))" />
+                            </span>
+                            <span title="@(item.PodeExcluir ? "Excluir produto" : "Existem pedidos vinculados")">
+                                <RadzenButton Icon="delete" Size="ButtonSize.Small"
+                                              ButtonStyle="ButtonStyle.Danger"
+                                              Disabled="@(!item.PodeExcluir)"
+                                              Click="@(() => Excluir(item))" />
+                            </span>
+                        </div>
+                    </Template>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<ProdutoModel> Itens = new List<ProdutoModel>();
+    private bool Carregando = true;
+
+    protected override async Task OnInitializedAsync() => await CarregarAsync();
+
+    private async Task CarregarAsync()
+    {
+        Carregando = true;
+        try
+        {
+            Itens = await Api.GetAsync<List<ProdutoModel>>("produtos");
+        }
+        catch (Exception)
+        {
+            Notificacoes.Error("Não foi possível carregar os produtos.");
+            Itens = new List<ProdutoModel>();
+        }
+        finally
+        {
+            Carregando = false;
+        }
+    }
+
+    private async Task Novo() => await AbrirFormulario(0);
+
+    private async Task Editar(int id) => await AbrirFormulario(id);
+
+    private async Task AbrirFormulario(int id)
+    {
+        await DialogService.OpenAsync<ProdutoFormDialog>(
+            id == 0 ? "Novo produto" : "Alterar produto",
+            new Dictionary<string, object>
+            {
+                [nameof(ProdutoFormDialog.IdProduto)] = id,
+                [nameof(ProdutoFormDialog.AposSalvar)] = EventCallback.Factory.Create(this, CarregarAsync)
+            },
+            new DialogOptions
+            {
+                Width = "560px",
+                Resizable = true,
+                ShowClose = false,
+                CloseDialogOnOverlayClick = false,
+                CloseDialogOnEsc = false
+            });
+    }
+
+    private async Task Excluir(ProdutoModel produto)
+    {
+        var confirmado = await Confirmacoes.ConfirmarAsync(
+            $"Deseja realmente excluir o produto \"{produto.Nome}\"?");
+
+        if (!confirmado)
+        {
+            return;
+        }
+
+        var resultado = await Api.DeleteAsync($"produtos/{produto.IdProduto}");
+        Notificacoes.Resultado(resultado, "Exclusão");
+        if (resultado.Success)
+        {
+            await CarregarAsync();
+        }
+    }
+}

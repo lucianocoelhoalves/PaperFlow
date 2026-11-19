@@ -1,0 +1,122 @@
+@page "/categorias"
+@inject IApiClient Api
+@inject IConfirmService Confirmacoes
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+<PageHeader Modulo="Cadastros" Titulo="Categorias"
+            Subtitulo="Organize as famílias de produtos utilizadas nos pedidos">
+    <Acoes>
+        <RadzenButton Icon="add" Text="Nova categoria" Click="Novo" />
+    </Acoes>
+</PageHeader>
+
+@if (Carregando)
+{
+    <div class="pf-loading"><span class="pf-spinner"></span>Carregando categorias...</div>
+}
+else if (Itens == null || Itens.Count == 0)
+{
+    <div class="pf-empty">Não há categorias cadastradas.</div>
+}
+else
+{
+    <div class="pf-grid-wrap">
+        <RadzenDataGrid @ref="grade" Data="@Itens" TItem="CategoriaModel" class="pf-grid"
+                        Style="width: 100%;"
+                        AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowSorting="true" AllowPaging="true"
+                        AllowColumnResize="true"
+                        PageSize="10" FilterMode="FilterMode.Simple" Responsive="true"
+                        EmptyText="Nenhuma categoria encontrada.">
+            <Columns>
+                <RadzenDataGridColumn TItem="CategoriaModel" Property="Nome" Title="Nome" MinWidth="200px" />
+                <RadzenDataGridColumn TItem="CategoriaModel" Title="Ações" Width="115px"
+                                      CssClass="col-acoes col-acoes--2"
+                                      Filterable="false" Sortable="false" TextAlign="TextAlign.Left">
+                    <Template Context="item">
+                        <div class="pf-actions">
+                            <span title="Editar categoria">
+                                <RadzenButton Icon="edit" Size="ButtonSize.Small"
+                                              ButtonStyle="ButtonStyle.Info"
+                                              Click="@(() => Editar(item.IdCategoria))" />
+                            </span>
+                            <span title="@(item.PodeExcluir ? "Excluir categoria" : "Existem produtos vinculados")">
+                                <RadzenButton Icon="delete" Size="ButtonSize.Small"
+                                              ButtonStyle="ButtonStyle.Danger"
+                                              Disabled="@(!item.PodeExcluir)"
+                                              Click="@(() => Excluir(item))" />
+                            </span>
+                        </div>
+                    </Template>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+    </div>
+}
+
+@code {
+    private RadzenDataGrid<CategoriaModel> grade;
+    private IReadOnlyList<CategoriaModel> Itens = new List<CategoriaModel>();
+    private bool Carregando = true;
+
+    protected override async Task OnInitializedAsync() => await CarregarAsync();
+
+    private async Task CarregarAsync()
+    {
+        Carregando = true;
+        try
+        {
+            Itens = await Api.GetAsync<List<CategoriaModel>>("categorias");
+        }
+        catch (Exception)
+        {
+            Notificacoes.Error("Não foi possível carregar as categorias.");
+            Itens = new List<CategoriaModel>();
+        }
+        finally
+        {
+            Carregando = false;
+        }
+    }
+
+    private async Task Novo() => await AbrirFormulario(0);
+
+    private async Task Editar(int id) => await AbrirFormulario(id);
+
+    private async Task AbrirFormulario(int id)
+    {
+        await DialogService.OpenAsync<CategoriaFormDialog>(
+            id == 0 ? "Nova categoria" : "Alterar categoria",
+            new Dictionary<string, object>
+            {
+                [nameof(CategoriaFormDialog.IdCategoria)] = id,
+                [nameof(CategoriaFormDialog.AposSalvar)] = EventCallback.Factory.Create(this, CarregarAsync)
+            },
+            new DialogOptions
+            {
+                Width = "520px",
+                Resizable = true,
+                ShowClose = false,
+                CloseDialogOnOverlayClick = false,
+                CloseDialogOnEsc = false
+            });
+    }
+
+    private async Task Excluir(CategoriaModel categoria)
+    {
+        var confirmado = await Confirmacoes.ConfirmarAsync(
+            $"Deseja realmente excluir a categoria \"{categoria.Nome}\"?");
+
+        if (!confirmado)
+        {
+            return;
+        }
+
+        var resultado = await Api.DeleteAsync($"categorias/{categoria.IdCategoria}");
+        Notificacoes.Resultado(resultado, "Exclusão");
+        if (resultado.Success)
+        {
+            await CarregarAsync();
+        }
+    }
+}
