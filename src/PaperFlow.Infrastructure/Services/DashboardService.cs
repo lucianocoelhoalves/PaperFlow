@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using PaperFlow.Models;
+using PaperFlow.Services.Enums;
 
 namespace PaperFlow.Services;
 

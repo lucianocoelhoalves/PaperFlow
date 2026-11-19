@@ -1,3 +1,5 @@
+using PaperFlow.Services.Enums;
+
 namespace PaperFlow.Services;
 
 public interface IDashboardService

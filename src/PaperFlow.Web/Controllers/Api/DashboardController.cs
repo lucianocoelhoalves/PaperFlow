@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using PaperFlow.Services;
+using PaperFlow.Services.Enums;
 
 namespace PaperFlow.Controllers.Api;
 

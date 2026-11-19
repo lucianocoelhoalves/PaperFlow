@@ -2,6 +2,7 @@ using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using PaperFlow.Models;
 using PaperFlow.Services;
+using PaperFlow.Services.Enums;
 
 namespace PaperFlow.Tests;
 

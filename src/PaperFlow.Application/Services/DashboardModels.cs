@@ -1,30 +1,6 @@
+using PaperFlow.Services.Enums;
+
 namespace PaperFlow.Services;
-
-public enum DashboardPeriodo
-{
-    SemanaAtual,
-    EsteMes,
-    MesAnterior,
-    Ultimos3Meses,
-    Ultimos6Meses,
-    AnoAtual,
-    Hoje,
-    Personalizado
-}
-
-public enum DashboardAgrupamento
-{
-    Dia,
-    Mes,
-    Hora
-}
-
-public enum DashboardPainel
-{
-    EmAndamento,
-    Finalizados,
-    Entregues
-}
 
 public sealed class DashboardIntervalo
 {
