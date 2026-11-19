@@ -1,0 +1,110 @@
+﻿
+using PaperFlow.Models;
+using PaperFlow.Validators;
+
+namespace PaperFlow.Tests;
+
+public class ItemPedidoValidatorTests
+{
+    private readonly ItemPedidoValidator _validator = new();
+
+    private static ItemPedidoModel CriarItem()
+    {
+        return new ItemPedidoModel
+        {
+            IdPedido = 1,
+            IdProduto = 1,
+            Quantidade = 1,
+            ValorUnitario = 10.00
+        };
+    }
+
+    [Fact]
+    public void Validate_ItemValido_NaoDeveRetornarErros()
+    {
+        var item = CriarItem();
+
+        var erros = _validator.Validate(item);
+
+        Assert.False(erros.HasErrors);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Validate_IdPedidoInvalido_DeveRetornarErro(int idPedido)
+    {
+        var item = CriarItem();
+        item.IdPedido = idPedido;
+
+        var erros = _validator.Validate(item);
+
+        Assert.True(erros.HasErrors);
+        Assert.Contains(nameof(ItemPedidoModel.IdPedido), erros.Keys);
+        Assert.Contains(
+            "Pedido não informado.",
+            erros[nameof(ItemPedidoModel.IdPedido)]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Validate_IdProdutoInvalido_DeveRetornarErro(int idProduto)
+    {
+        var item = CriarItem();
+        item.IdProduto = idProduto;
+
+        var erros = _validator.Validate(item);
+
+        Assert.True(erros.HasErrors);
+        Assert.Contains(nameof(ItemPedidoModel.IdProduto), erros.Keys);
+        Assert.Contains(
+            "Selecione um produto.",
+            erros[nameof(ItemPedidoModel.IdProduto)]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Validate_QuantidadeInvalida_DeveRetornarErro(int quantidade)
+    {
+        var item = CriarItem();
+        item.Quantidade = quantidade;
+
+        var erros = _validator.Validate(item);
+
+        Assert.True(erros.HasErrors);
+        Assert.Contains(nameof(ItemPedidoModel.Quantidade), erros.Keys);
+        Assert.Contains(
+            "A quantidade deve ser maior que zero.",
+            erros[nameof(ItemPedidoModel.Quantidade)]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void Validate_ValorUnitarioInvalido_DeveRetornarErro(double valor)
+    {
+        var item = CriarItem();
+        item.ValorUnitario = valor;
+
+        var erros = _validator.Validate(item);
+
+        Assert.True(erros.HasErrors);
+        Assert.Contains(nameof(ItemPedidoModel.ValorUnitario), erros.Keys);
+        Assert.Contains(
+            "O valor unitário deve ser maior que zero.",
+            erros[nameof(ItemPedidoModel.ValorUnitario)]);
+    }
+
+    [Fact]
+    public void Validate_ValorUnitarioPositivoProximoDeZero_NaoDeveRetornarErros()
+    {
+        var item = CriarItem();
+        item.ValorUnitario = 0.01;
+
+        var erros = _validator.Validate(item);
+
+        Assert.False(erros.HasErrors);
+    }
+}

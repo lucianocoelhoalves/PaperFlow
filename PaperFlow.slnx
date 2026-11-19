@@ -2,4 +2,5 @@
   <Project Path="PaperFlow.csproj">
     <BuildType Project="Release" />
   </Project>
+  <Project Path="PaperFlow.Tests/PaperFlow.Tests.csproj" />
 </Solution>
