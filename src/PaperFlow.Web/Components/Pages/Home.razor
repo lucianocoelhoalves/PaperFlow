@@ -490,8 +490,9 @@ else
                 UltimaAtualizacao = PaperFlowTime.Now;
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            Console.WriteLine($"Erro ao carregar o dashboard: {ex}");
             Notificacoes.Error("Não foi possível carregar os dados do dashboard.");
             Dados = null;
         }

@@ -12,6 +12,16 @@ using Scalar.AspNetCore;
 var builder = WebApplication.CreateBuilder(args);
 
 var connectionString = builder.Configuration.GetConnectionString("PaperFlowContext");
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    builder.Configuration.AddUserSecrets<Program>();
+    connectionString = builder.Configuration.GetConnectionString("PaperFlowContext");
+}
+
+if (string.IsNullOrWhiteSpace(connectionString))
+{
+    throw new InvalidOperationException("ConnectionStrings:PaperFlowContext não configurada. Defina a user secret ou a variável de ambiente ConnectionStrings__PaperFlowContext.");
+}
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddRadzenComponents();
