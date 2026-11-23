@@ -533,18 +533,27 @@ a {
 .pf-grid .col-erro,
 .col-erro .rz-cell-data,
 .pf-grid .col-erro .rz-cell-data {
-    overflow: visible !important;
+    overflow: hidden !important;
     text-overflow: clip !important;
-    white-space: pre-wrap !important;
-    overflow-wrap: anywhere;
-    word-break: break-word;
+    white-space: nowrap !important;
     vertical-align: top !important;
 }
 
-.pf-grid-texto-longo {
+.col-erro,
+.pf-grid .col-erro {
+    width: 360px !important;
+    min-width: 280px !important;
+    max-width: 360px !important;
+}
+
+.pf-grid-texto-rolavel {
+    max-width: 100%;
+    max-height: 120px;
+    overflow: auto;
+    white-space: pre;
+    overflow-wrap: normal;
+    word-break: normal;
     line-height: 1.35;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
 }
 
 .col-acoes,

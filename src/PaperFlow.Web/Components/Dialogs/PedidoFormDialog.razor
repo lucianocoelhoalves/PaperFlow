@@ -46,7 +46,7 @@
         {
             <div class="pf-grid-wrap">
                 <RadzenDataGrid @ref="GradeItensLocal" Data="@NovoPedido.Itens" TItem="ItemPedidoModel" class="pf-grid"
-                                Style="width: 100%;"
+                                Style="width: 100%;" Density="Density.Compact"
                                 AllowPaging="true" PageSize="@PaginacaoPadrao.TamanhoPagina"
                                 PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
                                 ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
@@ -148,7 +148,7 @@ else if (Pedido != null)
     {
         <div class="pf-grid-wrap">
             <RadzenDataGrid Data="@Itens" TItem="ItemPedidoModel" class="pf-grid"
-                            Style="width: 100%;"
+                            Style="width: 100%;" Density="Density.Compact"
                             AllowPaging="true" PageSize="@PaginacaoPadrao.TamanhoPagina"
                             PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
                             ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"

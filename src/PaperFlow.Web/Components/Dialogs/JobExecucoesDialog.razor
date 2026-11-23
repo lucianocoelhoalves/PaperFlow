@@ -15,7 +15,7 @@ else
 {
     <div class="pf-grid-wrap">
         <RadzenDataGrid @ref="Grade" Data="@Execucoes" TItem="JobExecucaoModel" class="pf-grid"
-                        Style="width: 100%;"
+                        Style="width: 100%;" Density="Density.Compact"
                         AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
                         AllowSorting="true" AllowPaging="true" AllowColumnResize="true"
                         PageSize="@PaginacaoPadrao.TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
@@ -52,7 +52,7 @@ else
                 <RadzenDataGridColumn TItem="JobExecucaoModel" Property="ErroDetalhes" Title="Erro"
                                       Width="360px" MinWidth="280px" CssClass="col-erro">
                     <Template Context="item">
-                        <div class="pf-grid-texto-longo">@(string.IsNullOrWhiteSpace(item.ErroDetalhes) ? "—" : item.ErroDetalhes)</div>
+                        <div class="pf-grid-texto-rolavel">@(string.IsNullOrWhiteSpace(item.ErroDetalhes) ? "—" : item.ErroDetalhes)</div>
                     </Template>
                 </RadzenDataGridColumn>
             </Columns>
