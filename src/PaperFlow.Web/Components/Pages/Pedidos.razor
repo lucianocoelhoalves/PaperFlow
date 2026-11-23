@@ -28,11 +28,14 @@ else if (Itens == null || Itens.Count == 0)
 else
 {
     <div class="pf-grid-wrap">
-        <RadzenDataGrid @key="GradeKey" Data="@Itens" TItem="PedidoModel" class="pf-grid"
+        <RadzenDataGrid @key="GradeKey" @ref="Grade" Data="@Itens" TItem="PedidoModel" class="pf-grid"
                         Style="width: 100%;"
                         AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowSorting="true" AllowPaging="true"
                         AllowColumnResize="true"
-                        PageSize="10" FilterMode="FilterMode.Simple" Responsive="true">
+                        PageSize="@PaginacaoPadrao.TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
+                        ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
+                        Filter="@(_ => PaginacaoPadrao.PrimeiraPagina(Grade))"
+                        FilterMode="FilterMode.Simple" Responsive="true">
             <Columns>
                 <RadzenDataGridColumn TItem="PedidoModel" Property="IdPedido" Title="Pedido" Width="90px"
                                       TextAlign="TextAlign.Center" CssClass="col-no-truncate" />
@@ -121,6 +124,7 @@ else
     [Parameter] public int ClienteId { get; set; }
 
     private ClienteModel Cliente;
+    private RadzenDataGrid<PedidoModel> Grade;
     private IReadOnlyList<PedidoModel> Itens = new List<PedidoModel>();
     private readonly HashSet<int> EntregasEmAndamento = new();
     private readonly HashSet<int> ReaberturasEmAndamento = new();

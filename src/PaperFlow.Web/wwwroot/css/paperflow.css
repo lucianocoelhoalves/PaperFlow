@@ -328,7 +328,7 @@ a {
 }
 
 .pf-kpi-grid--operacional {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .pf-kpi-grid--consolidado {
@@ -527,6 +527,24 @@ a {
     overflow: visible !important;
     text-overflow: clip !important;
     white-space: nowrap !important;
+}
+
+.col-erro,
+.pf-grid .col-erro,
+.col-erro .rz-cell-data,
+.pf-grid .col-erro .rz-cell-data {
+    overflow: visible !important;
+    text-overflow: clip !important;
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    vertical-align: top !important;
+}
+
+.pf-grid-texto-longo {
+    line-height: 1.35;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 
 .col-acoes,
@@ -868,11 +886,15 @@ a {
 
 @media (max-width: 991px) {
     .pf-kpi-grid--operacional {
-        grid-template-columns: 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
 @media (max-width: 600px) {
+    .pf-kpi-grid--operacional {
+        grid-template-columns: 1fr;
+    }
+
     .pf-content {
         padding: 1rem;
     }

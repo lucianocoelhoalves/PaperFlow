@@ -47,7 +47,10 @@
             <div class="pf-grid-wrap">
                 <RadzenDataGrid @ref="GradeItensLocal" Data="@NovoPedido.Itens" TItem="ItemPedidoModel" class="pf-grid"
                                 Style="width: 100%;"
-                                AllowPaging="false" AllowColumnResize="true" Responsive="true">
+                                AllowPaging="true" PageSize="@PaginacaoPadrao.TamanhoPagina"
+                                PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
+                                ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
+                                AllowColumnResize="true" Responsive="true">
                     <Columns>
                         <RadzenDataGridColumn TItem="ItemPedidoModel" Title="Produto" MinWidth="200px">
                             <Template Context="item">@NomeProduto(item.IdProduto)</Template>
@@ -146,7 +149,10 @@ else if (Pedido != null)
         <div class="pf-grid-wrap">
             <RadzenDataGrid Data="@Itens" TItem="ItemPedidoModel" class="pf-grid"
                             Style="width: 100%;"
-                            AllowPaging="false" AllowColumnResize="true" Responsive="true">
+                            AllowPaging="true" PageSize="@PaginacaoPadrao.TamanhoPagina"
+                            PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
+                            ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
+                            AllowColumnResize="true" Responsive="true">
                 <Columns>
                     <RadzenDataGridColumn TItem="ItemPedidoModel" Property="Produto.Nome" Title="Produto" MinWidth="200px" />
                     <RadzenDataGridColumn TItem="ItemPedidoModel" Property="Quantidade" Title="Qtd." Width="90px"

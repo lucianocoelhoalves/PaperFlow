@@ -33,6 +33,13 @@ public sealed class JobsAgendadosController : ControllerBase
         Painel = await _jobs.ObterPainelAsync()
     };
 
+    [HttpGet("estados")]
+    [EndpointSummary("Consultar estado dos jobs agendados")]
+    [EndpointDescription("Retorna o estado atual de cada job, incluindo execuções em andamento.")]
+    [ProducesResponseType(typeof(IReadOnlyDictionary<int, string>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyDictionary<int, string>>> Estados() =>
+        Ok(await _jobs.ObterEstadosAsync());
+
     [HttpGet("{id:int}")]
     [EndpointSummary("Consultar job agendado")]
     [ProducesResponseType(typeof(JobAgendadoModel), StatusCodes.Status200OK)]

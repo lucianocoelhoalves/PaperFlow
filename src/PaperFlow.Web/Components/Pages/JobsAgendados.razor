@@ -1,5 +1,6 @@
 @page "/jobs-agendados"
 @using PaperFlow.Services.Enums
+@implements IDisposable
 @inject IApiClient Api
 @inject IConfirmService Confirmacoes
 @inject IAppNotificationService Notificacoes
@@ -29,30 +30,33 @@ else
             <div class="pf-kpi__value">@Painel.JobsAtivos</div>
         </div>
         <div class="pf-kpi">
-            <div class="pf-kpi__label">Execuções hoje</div>
+            <div class="pf-kpi__label">Execuções</div>
             <div class="pf-kpi__value">@Painel.ExecucoesHoje</div>
+        </div>
+        <div class="pf-kpi">
+            <div class="pf-kpi__label">Falhas</div>
+            <div class="pf-kpi__value">@Painel.FalhasPeriodo</div>
         </div>
         <div class="pf-kpi">
             <div class="pf-kpi__label">Próxima execução</div>
             <div class="pf-kpi__value pf-kpi__value--compact">@FormatarData(Painel.ProximaExecucao)</div>
         </div>
-        <div class="pf-kpi">
-            <div class="pf-kpi__label">Falhas no período</div>
-            <div class="pf-kpi__value">@Painel.FalhasPeriodo</div>
-        </div>
     </div>
 
     <div class="pf-grid-wrap">
-        <RadzenDataGrid Data="@Itens" TItem="JobAgendadoModel" class="pf-grid"
+        <RadzenDataGrid @ref="Grade" Data="@Itens" TItem="JobAgendadoModel" class="pf-grid"
                         Style="width: 100%;"
                         AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
                         AllowSorting="true" AllowPaging="true" AllowColumnResize="true"
-                        PageSize="10" FilterMode="FilterMode.Simple" Responsive="true"
+                        PageSize="@PaginacaoPadrao.TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
+                        ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
+                        Filter="@(_ => PaginacaoPadrao.PrimeiraPagina(Grade))"
+                        FilterMode="FilterMode.Simple" Responsive="true"
                         EmptyText="Nenhum job encontrado.">
             <Columns>
                 <RadzenDataGridColumn TItem="JobAgendadoModel" Property="Nome" Title="Nome" MinWidth="200px" />
                 <RadzenDataGridColumn TItem="JobAgendadoModel" Property="Email" Title="E-mail de destino" MinWidth="220px" />
-                <RadzenDataGridColumn TItem="JobAgendadoModel" Property="DescricaoFrequencia" Title="Frequência" MinWidth="180px" />
+                <RadzenDataGridColumn TItem="JobAgendadoModel" Property="DescricaoFrequencia" Title="Frequência" Width="auto" />
                 <RadzenDataGridColumn TItem="JobAgendadoModel" Title="Próxima execução" MinWidth="170px">
                     <Template Context="item">
                         @FormatarData(item.ProximaExecucao)
@@ -101,10 +105,17 @@ else
 }
 
 @code {
+    private const string EstadoEmExecucao = "Em execução";
+    private const int TicksMinimosMonitor = 3;
+
+    private RadzenDataGrid<JobAgendadoModel> Grade;
     private IReadOnlyList<JobAgendadoModel> Itens = new List<JobAgendadoModel>();
     private JobPainelModel Painel = new();
+    private CancellationTokenSource MonitorCancel;
     private bool Carregando = true;
     private bool Atualizando;
+
+    public void Dispose() => MonitorCancel?.Cancel();
 
     protected override async Task OnInitializedAsync() => await CarregarAsync();
 
@@ -175,7 +186,69 @@ else
         Notificacoes.Resultado(resultado, "Execução");
         if (resultado.Success)
         {
-            await CarregarAsync();
+            item.Estado = EstadoEmExecucao;
+            MonitorCancel?.Cancel();
+            MonitorCancel = new CancellationTokenSource();
+            _ = MonitorarEstadoAsync(item.IdJobAgendado, MonitorCancel.Token);
+        }
+    }
+
+    private async Task MonitorarEstadoAsync(int idJobAgendado, CancellationToken cancellationToken)
+    {
+        var origem = MonitorCancel;
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            var ticks = 0;
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                var estados = await Api.GetAsync<Dictionary<int, string>>("jobsagendados/estados");
+                if (estados == null)
+                {
+                    continue;
+                }
+
+                await InvokeAsync(() =>
+                {
+                    foreach (var job in Itens)
+                    {
+                        if (estados.TryGetValue(job.IdJobAgendado, out var estado))
+                        {
+                            job.Estado = estado;
+                        }
+                    }
+
+                    StateHasChanged();
+                });
+
+                ticks++;
+                var estadoAtual = estados.TryGetValue(idJobAgendado, out var valor) ? valor : null;
+                if (ticks >= TicksMinimosMonitor
+                    && estadoAtual != EstadoEmExecucao
+                    && !Itens.Any(job => job.Estado == EstadoEmExecucao))
+                {
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
+        {
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                await InvokeAsync(() => Notificacoes.Error("Não foi possível acompanhar o estado da execução."));
+            }
+        }
+        finally
+        {
+            if (ReferenceEquals(MonitorCancel, origem))
+            {
+                MonitorCancel = null;
+            }
+
+            origem.Dispose();
         }
     }
 

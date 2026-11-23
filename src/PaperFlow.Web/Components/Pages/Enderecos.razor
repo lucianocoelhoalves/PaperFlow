@@ -27,11 +27,14 @@ else if (Itens == null || Itens.Count == 0)
 else
 {
     <div class="pf-grid-wrap">
-        <RadzenDataGrid Data="@Itens" TItem="EnderecoModel" class="pf-grid"
+        <RadzenDataGrid @ref="Grade" Data="@Itens" TItem="EnderecoModel" class="pf-grid"
                         Style="width: 100%;"
                         AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowSorting="true" AllowPaging="true"
                         AllowColumnResize="true"
-                        PageSize="10" FilterMode="FilterMode.Simple" Responsive="true">
+                        PageSize="@PaginacaoPadrao.TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
+                        ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
+                        Filter="@(_ => PaginacaoPadrao.PrimeiraPagina(Grade))"
+                        FilterMode="FilterMode.Simple" Responsive="true">
             <Columns>
                 <RadzenDataGridColumn TItem="EnderecoModel" Property="Logradouro" Title="Logradouro" MinWidth="200px" />
                 <RadzenDataGridColumn TItem="EnderecoModel" Property="Numero" Title="Nº" Width="80px"
@@ -82,6 +85,7 @@ else
     [Parameter] public int ClienteId { get; set; }
 
     private ClienteModel Cliente;
+    private RadzenDataGrid<EnderecoModel> Grade;
     private IReadOnlyList<EnderecoModel> Itens = new List<EnderecoModel>();
     private bool Carregando = true;
 

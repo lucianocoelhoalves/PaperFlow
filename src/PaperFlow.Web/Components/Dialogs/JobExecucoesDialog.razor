@@ -14,10 +14,13 @@ else if (Execucoes.Count == 0)
 else
 {
     <div class="pf-grid-wrap">
-        <RadzenDataGrid Data="@Execucoes" TItem="JobExecucaoModel" class="pf-grid"
+        <RadzenDataGrid @ref="Grade" Data="@Execucoes" TItem="JobExecucaoModel" class="pf-grid"
                         Style="width: 100%;"
                         AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
-                        AllowSorting="true" AllowPaging="true" PageSize="10"
+                        AllowSorting="true" AllowPaging="true" AllowColumnResize="true"
+                        PageSize="@PaginacaoPadrao.TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
+                        ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
+                        Filter="@(_ => PaginacaoPadrao.PrimeiraPagina(Grade))"
                         FilterMode="FilterMode.Simple" Responsive="true"
                         EmptyText="Nenhuma execução encontrada.">
             <Columns>
@@ -46,9 +49,10 @@ else
                     </Template>
                 </RadzenDataGridColumn>
                 <RadzenDataGridColumn TItem="JobExecucaoModel" Property="Resultado" Title="Resultado" MinWidth="240px" />
-                <RadzenDataGridColumn TItem="JobExecucaoModel" Property="ErroDetalhes" Title="Erro" MinWidth="240px">
+                <RadzenDataGridColumn TItem="JobExecucaoModel" Property="ErroDetalhes" Title="Erro"
+                                      Width="360px" MinWidth="280px" CssClass="col-erro">
                     <Template Context="item">
-                        <span title="@item.ErroDetalhes">@Truncar(item.ErroDetalhes)</span>
+                        <div class="pf-grid-texto-longo">@(string.IsNullOrWhiteSpace(item.ErroDetalhes) ? "—" : item.ErroDetalhes)</div>
                     </Template>
                 </RadzenDataGridColumn>
             </Columns>
@@ -65,6 +69,7 @@ else
 
     [Parameter] public int IdJobAgendado { get; set; }
 
+    private RadzenDataGrid<JobExecucaoModel> Grade;
     private IReadOnlyList<JobExecucaoModel> Execucoes = new List<JobExecucaoModel>();
     private bool Carregando = true;
 
@@ -84,7 +89,4 @@ else
             Carregando = false;
         }
     }
-
-    private static string Truncar(string texto) =>
-        string.IsNullOrWhiteSpace(texto) ? "—" : texto.Length <= 80 ? texto : $"{texto[..80]}...";
 }

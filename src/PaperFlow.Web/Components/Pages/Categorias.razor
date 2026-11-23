@@ -22,11 +22,14 @@ else if (Itens == null || Itens.Count == 0)
 else
 {
     <div class="pf-grid-wrap">
-        <RadzenDataGrid @ref="grade" Data="@Itens" TItem="CategoriaModel" class="pf-grid"
+        <RadzenDataGrid @ref="Grade" Data="@Itens" TItem="CategoriaModel" class="pf-grid"
                         Style="width: 100%;"
                         AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowSorting="true" AllowPaging="true"
                         AllowColumnResize="true"
-                        PageSize="10" FilterMode="FilterMode.Simple" Responsive="true"
+                        PageSize="@PaginacaoPadrao.TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
+                        ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
+                        Filter="@(_ => PaginacaoPadrao.PrimeiraPagina(Grade))"
+                        FilterMode="FilterMode.Simple" Responsive="true"
                         EmptyText="Nenhuma categoria encontrada.">
             <Columns>
                 <RadzenDataGridColumn TItem="CategoriaModel" Property="Nome" Title="Nome" MinWidth="200px" />
@@ -55,7 +58,7 @@ else
 }
 
 @code {
-    private RadzenDataGrid<CategoriaModel> grade;
+    private RadzenDataGrid<CategoriaModel> Grade;
     private IReadOnlyList<CategoriaModel> Itens = new List<CategoriaModel>();
     private bool Carregando = true;
 

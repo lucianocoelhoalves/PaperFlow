@@ -198,6 +198,51 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ListarAsync_ComExecucaoEmAndamento_DeveIndicarEmExecucaoAteConcluir()
+    {
+        await _service.SalvarAsync(NovoJob(), inclusao: true);
+        var job = Assert.Single(await ListarJobsAsync());
+        Assert.Equal("Agendado", Assert.Single(await _service.ListarAsync()).Estado);
+
+        await _database.SeedAsync(new JobExecucaoModel
+        {
+            IdJobAgendado = job.IdJobAgendado,
+            DataReferencia = new DateTime(2026, 11, 23, 8, 0, 0),
+            IniciadoEm = new DateTime(2026, 11, 23, 8, 0, 0),
+            Status = JobExecucaoStatus.Executando
+        });
+
+        Assert.Equal("Em execução", Assert.Single(await _service.ListarAsync()).Estado);
+        Assert.Equal("Em execução", (await _service.ObterEstadosAsync())[job.IdJobAgendado]);
+
+        await using (var context = _database.CreateContext())
+        {
+            var execucao = Assert.Single(context.JobExecucoes.ToList());
+            execucao.Status = JobExecucaoStatus.Concluido;
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal("Agendado", (await _service.ObterEstadosAsync())[job.IdJobAgendado]);
+    }
+
+    [Fact]
+    public async Task ListarAsync_JobInativoEmExecucao_DeveManterEstadoInativo()
+    {
+        await _service.SalvarAsync(NovoJob(), inclusao: true);
+        var job = Assert.Single(await ListarJobsAsync());
+        await _service.AlternarAtivoAsync(job.IdJobAgendado, ativo: false);
+        await _database.SeedAsync(new JobExecucaoModel
+        {
+            IdJobAgendado = job.IdJobAgendado,
+            DataReferencia = new DateTime(2026, 11, 23, 8, 0, 0),
+            IniciadoEm = new DateTime(2026, 11, 23, 8, 0, 0),
+            Status = JobExecucaoStatus.Executando
+        });
+
+        Assert.Equal("Inativo", (await _service.ObterEstadosAsync())[job.IdJobAgendado]);
+    }
+
+    [Fact]
     public async Task ExcluirAsync_ComHistorico_DeveNegarExclusao()
     {
         await _service.SalvarAsync(NovoJob(), inclusao: true);
@@ -239,6 +284,8 @@ public class JobAgendadoServiceTests : IAsyncLifetime
         public Task DispararAgoraAsync(int idJobAgendado) => Task.CompletedTask;
 
         public Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids) =>
-            Task.FromResult<IReadOnlyDictionary<int, JobAgendamentoInfo>>(new Dictionary<int, JobAgendamentoInfo>());
+            Task.FromResult<IReadOnlyDictionary<int, JobAgendamentoInfo>>(ids.ToDictionary(
+                id => id,
+                id => new JobAgendamentoInfo { IdJobAgendado = id, Estado = "Agendado", PossuiTrigger = true }));
     }
 }

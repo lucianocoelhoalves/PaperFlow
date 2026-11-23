@@ -47,6 +47,14 @@ public sealed class JobAgendadoService : IJobAgendadoService
             })
             .ToDictionaryAsync(item => item.IdJobAgendado);
 
+        var emExecucao = await context.JobExecucoes
+            .AsNoTracking()
+            .Where(execucao => ids.Contains(execucao.IdJobAgendado)
+                && (execucao.Status == JobExecucaoStatus.Executando || execucao.Status == JobExecucaoStatus.Aguardando))
+            .Select(execucao => execucao.IdJobAgendado)
+            .Distinct()
+            .ToHashSetAsync();
+
         var agendamentos = await _scheduler.ObterAgendamentosAsync(ids);
 
         foreach (var job in jobs)
@@ -59,14 +67,21 @@ public sealed class JobAgendadoService : IJobAgendadoService
 
             if (!agendamentos.TryGetValue(job.IdJobAgendado, out var agendamento))
             {
+                job.Estado = ObterEstado(job, emExecucao, null);
                 continue;
             }
 
             job.ProximaExecucao = agendamento.ProximaExecucaoUtc?.LocalDateTime;
-            job.Estado = job.Ativo ? agendamento.Estado : "Inativo";
+            job.Estado = ObterEstado(job, emExecucao, agendamento.Estado);
         }
 
         return jobs;
+    }
+
+    public async Task<IReadOnlyDictionary<int, string>> ObterEstadosAsync()
+    {
+        var jobs = await ListarAsync();
+        return jobs.ToDictionary(job => job.IdJobAgendado, job => job.Estado ?? "Agendado");
     }
 
     public async Task<JobAgendadoModel> ObterAsync(int id)
@@ -249,6 +264,16 @@ public sealed class JobAgendadoService : IJobAgendadoService
         {
             return $"{mensagem} A sincronização do agendamento será repetida na próxima inicialização.";
         }
+    }
+
+    private static string ObterEstado(JobAgendadoModel job, ISet<int> emExecucao, string estadoAgendamento)
+    {
+        if (!job.Ativo)
+        {
+            return "Inativo";
+        }
+
+        return emExecucao.Contains(job.IdJobAgendado) ? "Em execução" : estadoAgendamento;
     }
 
     private static TimeSpan NormalizarHora(TimeSpan hora) =>
