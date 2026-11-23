@@ -1,0 +1,154 @@
+@using PaperFlow.Services.Enums
+@inject IApiClient Api
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+<RadzenTemplateForm TItem="JobAgendadoModel" Data="@Modelo" Submit="Salvar">
+    <div class="pf-form pf-form-grid">
+        <div class="pf-field pf-required pf-col-12 @(TemErro(nameof(Modelo.Nome)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Nome do job">
+                <RadzenTextBox @bind-Value="Modelo.Nome" Name="Nome" MaxLength="128" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Nome))" />
+        </div>
+
+        <div class="pf-field pf-required pf-col-12 @(TemErro(nameof(Modelo.Email)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="E-mail de destino">
+                <RadzenTextBox @bind-Value="Modelo.Email" Name="Email" MaxLength="128" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Email))" />
+        </div>
+
+        <div class="pf-field pf-col-6">
+            <RadzenFormField Text="Tipo">
+                <RadzenTextBox Value="Movimentação de pedidos" Disabled="true" />
+            </RadzenFormField>
+        </div>
+
+        <div class="pf-field pf-required pf-col-6 @(TemErro(nameof(Modelo.Frequencia)) ? "pf-field--invalid" : null)">
+            <RadzenFormField Text="Frequência">
+                <RadzenDropDown TValue="JobAgendadoFrequencia"
+                                Data="@Frequencias"
+                                @bind-Value="Modelo.Frequencia"
+                                ValueProperty="Valor" TextProperty="Texto" Name="Frequencia" />
+            </RadzenFormField>
+            <FieldError Erros="@Erros(nameof(Modelo.Frequencia))" />
+        </div>
+
+        @if (Modelo.Frequencia == JobAgendadoFrequencia.Diaria)
+        {
+            <div class="pf-field pf-required pf-col-6 @(TemErro(nameof(Modelo.HoraDiaria)) ? "pf-field--invalid" : null)">
+                <RadzenFormField Text="Horário (HH:mm)">
+                    <RadzenTextBox @bind-Value="HoraTexto" Name="HoraDiaria" MaxLength="5" />
+                </RadzenFormField>
+                <FieldError Erros="@Erros(nameof(Modelo.HoraDiaria))" />
+            </div>
+        }
+        else
+        {
+            <div class="pf-field pf-required pf-col-6 @(TemErro(nameof(Modelo.IntervaloMinutos)) ? "pf-field--invalid" : null)">
+                <RadzenFormField Text="Intervalo (minutos)">
+                    <RadzenNumeric TValue="int?" @bind-Value="Modelo.IntervaloMinutos" Min="5" Max="1440"
+                                   Name="IntervaloMinutos" />
+                </RadzenFormField>
+                <FieldError Erros="@Erros(nameof(Modelo.IntervaloMinutos))" />
+            </div>
+        }
+
+        <div class="pf-field pf-col-6">
+            <RadzenCheckBox @bind-Value="Modelo.Ativo" Name="Ativo" />
+            <RadzenLabel Text="Job ativo" Component="Ativo" />
+        </div>
+
+        <div class="pf-field pf-col-6">
+            <RadzenCheckBox @bind-Value="Modelo.EnviarSemMovimentacao" Name="EnviarSemMovimentacao" />
+            <RadzenLabel Text="Enviar e-mail mesmo sem movimentação" Component="EnviarSemMovimentacao" />
+        </div>
+    </div>
+
+    <div class="pf-form-actions">
+        <RadzenButton Text="Cancelar" ButtonStyle="ButtonStyle.Light" Click="@(() => DialogService.Close(false))" />
+        <RadzenButton Text="Salvar" Icon="save" ButtonType="ButtonType.Submit" />
+    </div>
+</RadzenTemplateForm>
+
+@code {
+    [Parameter] public int IdJobAgendado { get; set; }
+    [Parameter] public EventCallback AposSalvar { get; set; }
+
+    private sealed class FrequenciaOption
+    {
+        public JobAgendadoFrequencia Valor { get; set; }
+        public string Texto { get; set; }
+    }
+
+    private readonly FrequenciaOption[] Frequencias =
+    {
+        new() { Valor = JobAgendadoFrequencia.Diaria, Texto = "Diária" },
+        new() { Valor = JobAgendadoFrequencia.Intervalo, Texto = "Por intervalo" }
+    };
+
+    private JobAgendadoModel Modelo = new();
+    private string HoraTexto = "08:00";
+    private IDictionary<string, string[]> _erros = new Dictionary<string, string[]>();
+    private bool Inclusao => IdJobAgendado == 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Inclusao)
+        {
+            Modelo.IntervaloMinutos = 5;
+            return;
+        }
+
+        Modelo = await Api.GetAsync<JobAgendadoModel>($"jobsagendados/{IdJobAgendado}") ?? new JobAgendadoModel();
+        HoraTexto = $"{Modelo.HoraDiaria.Hours:00}:{Modelo.HoraDiaria.Minutes:00}";
+    }
+
+    private string[] Erros(string campo) => _erros.TryGetValue(campo, out var mensagens) ? mensagens : null;
+
+    private bool TemErro(string campo) => Erros(campo) != null;
+
+    private bool AplicarHora()
+    {
+        if (Modelo.Frequencia != JobAgendadoFrequencia.Diaria)
+        {
+            return true;
+        }
+
+        if (TimeSpan.TryParseExact(HoraTexto, new[] { @"hh\:mm", @"h\:mm" }, CultureInfo.InvariantCulture, out var hora))
+        {
+            Modelo.HoraDiaria = hora;
+            _erros.Remove(nameof(Modelo.HoraDiaria));
+            return true;
+        }
+
+        _erros[nameof(Modelo.HoraDiaria)] = new[] { "Informe o horário no formato HH:mm." };
+        return false;
+    }
+
+    private async Task Salvar(JobAgendadoModel modelo)
+    {
+        _erros = new Dictionary<string, string[]>();
+        if (!AplicarHora())
+        {
+            Notificacoes.Error("Revise o horário informado.");
+            return;
+        }
+
+        var resultado = Inclusao
+            ? await Api.PostAsync("jobsagendados", Modelo)
+            : await Api.PutAsync($"jobsagendados/{IdJobAgendado}", Modelo);
+        _erros = resultado.Errors;
+
+        Notificacoes.Resultado(resultado);
+
+        if (!resultado.Success)
+        {
+            return;
+        }
+
+        await AposSalvar.InvokeAsync();
+        DialogService.Close(true);
+    }
+}

@@ -11,6 +11,7 @@ using PaperFlow.HealthChecks;
 using PaperFlow.Models;
 using PaperFlow.Services;
 using PaperFlow.Validators;
+using Quartz;
 using Radzen;
 using Scalar.AspNetCore;
 
@@ -61,12 +62,33 @@ builder.Services.AddScoped<IConfirmService, ConfirmService>();
 builder.Services.AddScoped<IApiClient, ApiClient>();
 builder.Services.AddScoped<IViaCepService, ViaCepService>();
 
+builder.Services.AddScoped<IJobAgendadoService, JobAgendadoService>();
+builder.Services.AddScoped<IJobExecucaoService, JobExecucaoService>();
+builder.Services.AddScoped<IRelatorioMovimentoService, RelatorioMovimentoService>();
+builder.Services.AddScoped<IRelatorioMovimentoHtmlRenderer, RelatorioMovimentoHtmlRenderer>();
+builder.Services.AddScoped<IEmailService, SmtpEmailService>();
+builder.Services.AddSingleton<IJobSchedulerService, QuartzJobSchedulerService>();
+builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection(EmailOptions.SectionName));
+
+builder.Services.AddQuartz(quartz =>
+{
+    quartz.AddJobType<MovimentoPedidosJob>();
+    quartz.UsePersistentStore(store =>
+    {
+        store.UsePostgres(connectionString);
+        store.ProvisionSchema();
+    });
+});
+builder.Services.AddQuartzHostedService(options => options.WaitForJobsToComplete = true);
+builder.Services.AddHostedService<JobAgendadoStartupHostedService>();
+
 builder.Services.AddScoped<CategoriaValidator>();
 builder.Services.AddScoped<ProdutoValidator>();
 builder.Services.AddScoped<ClienteValidator>();
 builder.Services.AddScoped<EnderecoValidator>();
 builder.Services.AddScoped<PedidoValidator>();
 builder.Services.AddScoped<ItemPedidoValidator>();
+builder.Services.AddScoped<JobAgendadoValidator>();
 
 builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>(

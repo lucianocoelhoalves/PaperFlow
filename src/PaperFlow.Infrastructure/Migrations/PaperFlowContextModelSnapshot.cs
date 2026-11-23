@@ -61,6 +61,162 @@ namespace PaperFlow.Migrations
                     b.ToTable("ItemPedido");
                 });
 
+            modelBuilder.Entity("PaperFlow.Models.JobAgendadoModel", b =>
+                {
+                    b.Property<int>("IdJobAgendado")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("IdJobAgendado"));
+
+                    b.Property<bool>("Ativo")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("DataAtualizacao")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<DateTime?>("DataCriacao")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<bool>("EnviarSemMovimentacao")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Frequencia")
+                        .HasColumnType("integer");
+
+                    b.Property<TimeSpan>("HoraDiaria")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<int?>("IntervaloMinutos")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Nome")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<int>("Tipo")
+                        .HasColumnType("integer");
+
+                    b.HasKey("IdJobAgendado");
+
+                    b.HasIndex("Nome")
+                        .IsUnique();
+
+                    b.ToTable("JobAgendado");
+                });
+
+            modelBuilder.Entity("PaperFlow.Models.JobExecucaoEmailModel", b =>
+                {
+                    b.Property<int>("IdJobExecucaoEmail")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("IdJobExecucaoEmail"));
+
+                    b.Property<string>("Assunto")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<string>("Destinatario")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<DateTime?>("EnviadoEm")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("Erro")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<int>("IdJobExecucao")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.HasKey("IdJobExecucaoEmail");
+
+                    b.HasIndex("IdJobExecucao");
+
+                    b.ToTable("JobExecucaoEmail");
+                });
+
+            modelBuilder.Entity("PaperFlow.Models.JobExecucaoModel", b =>
+                {
+                    b.Property<int>("IdJobExecucao")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("IdJobExecucao"));
+
+                    b.Property<DateTime>("DataReferencia")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int?>("DuracaoSegundos")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("EnviouEmail")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ErroDetalhes")
+                        .HasMaxLength(4000)
+                        .HasColumnType("character varying(4000)");
+
+                    b.Property<DateTime?>("FinalizadoEm")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<int>("IdJobAgendado")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("IniciadoEm")
+                        .HasColumnType("timestamp without time zone");
+
+                    b.Property<string>("JobTrigger")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<int>("Origem")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Pacotes")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("QuantidadePedidos")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Resultado")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<double>("ValorTotal")
+                        .HasColumnType("double precision");
+
+                    b.HasKey("IdJobExecucao");
+
+                    b.HasIndex("IdJobAgendado", "DataReferencia")
+                        .IsUnique()
+                        .HasDatabaseName("IX_JobExecucao_IdJobAgendado_DataReferencia_Concluido")
+                        .HasFilter("\"Status\" = 2");
+
+                    b.HasIndex("IdJobAgendado", "IniciadoEm");
+
+                    b.HasIndex("IdJobAgendado", "DataReferencia", "Status")
+                        .IsUnique()
+                        .HasDatabaseName("IX_JobExecucao_IdJobAgendado_DataReferencia_Status_Executando")
+                        .HasFilter("\"Status\" = 1");
+
+                    b.ToTable("JobExecucao");
+                });
+
             modelBuilder.Entity("PaperFlow.Models.PedidoModel", b =>
                 {
                     b.Property<int>("IdPedido")
@@ -198,6 +354,28 @@ namespace PaperFlow.Migrations
                     b.Navigation("Produto");
                 });
 
+            modelBuilder.Entity("PaperFlow.Models.JobExecucaoEmailModel", b =>
+                {
+                    b.HasOne("PaperFlow.Models.JobExecucaoModel", "Execucao")
+                        .WithMany("Emails")
+                        .HasForeignKey("IdJobExecucao")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Execucao");
+                });
+
+            modelBuilder.Entity("PaperFlow.Models.JobExecucaoModel", b =>
+                {
+                    b.HasOne("PaperFlow.Models.JobAgendadoModel", "JobAgendado")
+                        .WithMany("Execucoes")
+                        .HasForeignKey("IdJobAgendado")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("JobAgendado");
+                });
+
             modelBuilder.Entity("PaperFlow.Models.PedidoModel", b =>
                 {
                     b.HasOne("PaperFlow.Models.ClienteModel", "Cliente")
@@ -331,6 +509,16 @@ namespace PaperFlow.Migrations
             modelBuilder.Entity("PaperFlow.Models.CategoriaModel", b =>
                 {
                     b.Navigation("Produtos");
+                });
+
+            modelBuilder.Entity("PaperFlow.Models.JobAgendadoModel", b =>
+                {
+                    b.Navigation("Execucoes");
+                });
+
+            modelBuilder.Entity("PaperFlow.Models.JobExecucaoModel", b =>
+                {
+                    b.Navigation("Emails");
                 });
 
             modelBuilder.Entity("PaperFlow.Models.PedidoModel", b =>

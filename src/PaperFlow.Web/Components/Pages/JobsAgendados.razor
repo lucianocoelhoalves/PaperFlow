@@ -1,0 +1,217 @@
+@page "/jobs-agendados"
+@using PaperFlow.Services.Enums
+@inject IApiClient Api
+@inject IConfirmService Confirmacoes
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+<PageHeader Modulo="Operação" Titulo="Jobs agendados" Subtitulo="Relatórios automáticos de movimentação de pedidos">
+    <Acoes>
+        <RadzenButton Icon="refresh" Text="Atualizar" BusyText="Atualizando..."
+                      IsBusy="@Atualizando" Click="CarregarAsync" />
+        <RadzenButton Icon="add" Text="Novo job" Click="Novo" />
+    </Acoes>
+</PageHeader>
+
+@if (Carregando)
+{
+    <div class="pf-loading"><span class="pf-spinner"></span>Carregando jobs agendados...</div>
+}
+else if (Itens.Count == 0)
+{
+    <div class="pf-empty">Não há jobs agendados cadastrados.</div>
+}
+else
+{
+    <div class="pf-kpi-grid pf-kpi-grid--operacional">
+        <div class="pf-kpi">
+            <div class="pf-kpi__label">Jobs ativos</div>
+            <div class="pf-kpi__value">@Painel.JobsAtivos</div>
+        </div>
+        <div class="pf-kpi">
+            <div class="pf-kpi__label">Execuções hoje</div>
+            <div class="pf-kpi__value">@Painel.ExecucoesHoje</div>
+        </div>
+        <div class="pf-kpi">
+            <div class="pf-kpi__label">Próxima execução</div>
+            <div class="pf-kpi__value pf-kpi__value--compact">@FormatarData(Painel.ProximaExecucao)</div>
+        </div>
+        <div class="pf-kpi">
+            <div class="pf-kpi__label">Falhas no período</div>
+            <div class="pf-kpi__value">@Painel.FalhasPeriodo</div>
+        </div>
+    </div>
+
+    <div class="pf-grid-wrap">
+        <RadzenDataGrid Data="@Itens" TItem="JobAgendadoModel" class="pf-grid"
+                        Style="width: 100%;"
+                        AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
+                        AllowSorting="true" AllowPaging="true" AllowColumnResize="true"
+                        PageSize="10" FilterMode="FilterMode.Simple" Responsive="true"
+                        EmptyText="Nenhum job encontrado.">
+            <Columns>
+                <RadzenDataGridColumn TItem="JobAgendadoModel" Property="Nome" Title="Nome" MinWidth="200px" />
+                <RadzenDataGridColumn TItem="JobAgendadoModel" Property="Email" Title="E-mail de destino" MinWidth="220px" />
+                <RadzenDataGridColumn TItem="JobAgendadoModel" Property="DescricaoFrequencia" Title="Frequência" MinWidth="180px" />
+                <RadzenDataGridColumn TItem="JobAgendadoModel" Title="Próxima execução" MinWidth="170px">
+                    <Template Context="item">
+                        @FormatarData(item.ProximaExecucao)
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn TItem="JobAgendadoModel" Title="Estado" MinWidth="140px">
+                    <Template Context="item">
+                        <span class="pf-badge @(item.Ativo && item.Estado != "Pausado" ? "pf-badge--open" : "pf-badge--closed")">
+                            @(item.Ativo ? item.Estado ?? "Agendado" : "Inativo")
+                        </span>
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn TItem="JobAgendadoModel" Title="Ações" Width="235px"
+                                      CssClass="col-acoes col-acoes--5"
+                                      Filterable="false" Sortable="false" TextAlign="TextAlign.Left">
+                    <Template Context="item">
+                        <div class="pf-actions">
+                            <span title="Editar job">
+                                <RadzenButton Icon="edit" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Info"
+                                              Click="@(() => Editar(item.IdJobAgendado))" />
+                            </span>
+                            <span title="@(item.Ativo ? "Desativar job" : "Ativar job")">
+                                <RadzenButton Icon="@(item.Ativo ? "pause" : "play_arrow")" Size="ButtonSize.Small"
+                                              ButtonStyle="ButtonStyle.Warning"
+                                              Click="@(() => AlternarAsync(item))" />
+                            </span>
+                            <span title="Executar agora">
+                                <RadzenButton Icon="bolt" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Success"
+                                              Click="@(() => ExecutarAsync(item))" />
+                            </span>
+                            <span title="Ver histórico de execuções">
+                                <RadzenButton Icon="history" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Primary"
+                                              Click="@(() => VerHistorico(item))" />
+                            </span>
+                            <span title="@(item.PodeExcluir ? "Excluir job" : "Existe histórico de execuções vinculado")">
+                                <RadzenButton Icon="delete" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Danger"
+                                              Disabled="@(!item.PodeExcluir)"
+                                              Click="@(() => Excluir(item))" />
+                            </span>
+                        </div>
+                    </Template>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<JobAgendadoModel> Itens = new List<JobAgendadoModel>();
+    private JobPainelModel Painel = new();
+    private bool Carregando = true;
+    private bool Atualizando;
+
+    protected override async Task OnInitializedAsync() => await CarregarAsync();
+
+    private async Task CarregarAsync()
+    {
+        Carregando = Itens.Count == 0;
+        Atualizando = true;
+        try
+        {
+            var dados = await Api.GetAsync<JobsAgendadosListaModel>("jobsagendados");
+            Itens = dados?.Jobs ?? new List<JobAgendadoModel>();
+            Painel = dados?.Painel ?? new JobPainelModel();
+        }
+        catch (Exception)
+        {
+            Notificacoes.Error("Não foi possível carregar os jobs agendados.");
+            Itens = new List<JobAgendadoModel>();
+            Painel = new JobPainelModel();
+        }
+        finally
+        {
+            Carregando = false;
+            Atualizando = false;
+        }
+    }
+
+    private static string FormatarData(DateTime? data) => data?.ToString("dd/MM/yyyy HH:mm") ?? "—";
+
+    private async Task Novo() => await AbrirFormulario(0);
+
+    private async Task Editar(int id) => await AbrirFormulario(id);
+
+    private async Task AbrirFormulario(int id)
+    {
+        await DialogService.OpenAsync<JobFormDialog>(
+            id == 0 ? "Novo job agendado" : "Alterar job agendado",
+            new Dictionary<string, object>
+            {
+                [nameof(JobFormDialog.IdJobAgendado)] = id,
+                [nameof(JobFormDialog.AposSalvar)] = EventCallback.Factory.Create(this, CarregarAsync)
+            },
+            new DialogOptions
+            {
+                Width = "680px",
+                Resizable = true,
+                ShowClose = false,
+                CloseDialogOnOverlayClick = false,
+                CloseDialogOnEsc = false
+            });
+    }
+
+    private async Task AlternarAsync(JobAgendadoModel item)
+    {
+        var resultado = await Api.PostAsync(
+            $"jobsagendados/{item.IdJobAgendado}/alternar",
+            new JobAlternarRequest { Ativo = !item.Ativo });
+        Notificacoes.Resultado(resultado, "Agendamento");
+
+        if (resultado.Success)
+        {
+            await CarregarAsync();
+        }
+    }
+
+    private async Task ExecutarAsync(JobAgendadoModel item)
+    {
+        var resultado = await Api.PostAsync($"jobsagendados/{item.IdJobAgendado}/executar", new { });
+        Notificacoes.Resultado(resultado, "Execução");
+        if (resultado.Success)
+        {
+            await CarregarAsync();
+        }
+    }
+
+    private async Task VerHistorico(JobAgendadoModel item)
+    {
+        await DialogService.OpenAsync<JobExecucoesDialog>(
+            $"Histórico de execuções - {item.Nome}",
+            new Dictionary<string, object>
+            {
+                [nameof(JobExecucoesDialog.IdJobAgendado)] = item.IdJobAgendado
+            },
+            new DialogOptions
+            {
+                Width = "1024px",
+                Resizable = true,
+                ShowClose = true,
+                CloseDialogOnOverlayClick = true
+            });
+    }
+
+    private async Task Excluir(JobAgendadoModel item)
+    {
+        var confirmado = await Confirmacoes.ConfirmarAsync(
+            $"Deseja realmente excluir o job \"{item.Nome}\"?");
+
+        if (!confirmado)
+        {
+            return;
+        }
+
+        var resultado = await Api.DeleteAsync($"jobsagendados/{item.IdJobAgendado}");
+        Notificacoes.Resultado(resultado, "Exclusão");
+
+        if (resultado.Success)
+        {
+            await CarregarAsync();
+        }
+    }
+}

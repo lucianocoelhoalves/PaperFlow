@@ -571,6 +571,13 @@ a {
     max-width: 195px !important;
 }
 
+.col-acoes--5,
+.pf-grid .col-acoes--5 {
+    width: 235px !important;
+    min-width: 235px !important;
+    max-width: 235px !important;
+}
+
 .pf-grid table thead th,
 .pf-grid .rz-column-title,
 .pf-grid .rz-column-title-content {

@@ -1,0 +1,90 @@
+@using PaperFlow.Services.Enums
+@inject IApiClient Api
+@inject IAppNotificationService Notificacoes
+@inject DialogService DialogService
+
+@if (Carregando)
+{
+    <div class="pf-loading"><span class="pf-spinner"></span>Carregando histórico...</div>
+}
+else if (Execucoes.Count == 0)
+{
+    <div class="pf-empty">Nenhuma execução registrada para este job.</div>
+}
+else
+{
+    <div class="pf-grid-wrap">
+        <RadzenDataGrid Data="@Execucoes" TItem="JobExecucaoModel" class="pf-grid"
+                        Style="width: 100%;"
+                        AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
+                        AllowSorting="true" AllowPaging="true" PageSize="10"
+                        FilterMode="FilterMode.Simple" Responsive="true"
+                        EmptyText="Nenhuma execução encontrada.">
+            <Columns>
+                <RadzenDataGridColumn TItem="JobExecucaoModel" Property="DataReferencia" Title="Referência" MinWidth="150px">
+                    <Template Context="item">
+                        @item.DataReferencia.ToString("dd/MM/yyyy HH:mm")
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn TItem="JobExecucaoModel" Property="IniciadoEm" Title="Início" MinWidth="150px">
+                    <Template Context="item">
+                        @item.IniciadoEm.ToString("dd/MM/yyyy HH:mm:ss")
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn TItem="JobExecucaoModel" Property="OrigemDescricao" Title="Origem" Width="110px" />
+                <RadzenDataGridColumn TItem="JobExecucaoModel" Property="StatusDescricao" Title="Status" Width="120px">
+                    <Template Context="item">
+                        <span class="pf-badge @(item.Status == JobExecucaoStatus.Falhou ? "pf-badge--closed" : "pf-badge--open")">
+                            @item.StatusDescricao
+                        </span>
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn TItem="JobExecucaoModel" Property="QuantidadePedidos" Title="Pedidos" Width="100px" />
+                <RadzenDataGridColumn TItem="JobExecucaoModel" Property="ValorTotal" Title="Valor total" Width="140px">
+                    <Template Context="item">
+                        @item.ValorTotal.ToString("C2", Cultura)
+                    </Template>
+                </RadzenDataGridColumn>
+                <RadzenDataGridColumn TItem="JobExecucaoModel" Property="Resultado" Title="Resultado" MinWidth="240px" />
+                <RadzenDataGridColumn TItem="JobExecucaoModel" Property="ErroDetalhes" Title="Erro" MinWidth="240px">
+                    <Template Context="item">
+                        <span title="@item.ErroDetalhes">@Truncar(item.ErroDetalhes)</span>
+                    </Template>
+                </RadzenDataGridColumn>
+            </Columns>
+        </RadzenDataGrid>
+    </div>
+}
+
+<div class="pf-form-actions">
+    <RadzenButton Text="Fechar" ButtonStyle="ButtonStyle.Light" Click="@(() => DialogService.Close())" />
+</div>
+
+@code {
+    private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("pt-BR");
+
+    [Parameter] public int IdJobAgendado { get; set; }
+
+    private IReadOnlyList<JobExecucaoModel> Execucoes = new List<JobExecucaoModel>();
+    private bool Carregando = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            Execucoes = await Api.GetAsync<List<JobExecucaoModel>>($"jobsagendados/{IdJobAgendado}/execucoes")
+                ?? new List<JobExecucaoModel>();
+        }
+        catch (Exception)
+        {
+            Notificacoes.Error("Não foi possível carregar o histórico de execuções.");
+        }
+        finally
+        {
+            Carregando = false;
+        }
+    }
+
+    private static string Truncar(string texto) =>
+        string.IsNullOrWhiteSpace(texto) ? "—" : texto.Length <= 80 ? texto : $"{texto[..80]}...";
+}
