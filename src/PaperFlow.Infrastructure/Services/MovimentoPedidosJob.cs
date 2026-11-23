@@ -120,11 +120,23 @@ public sealed class MovimentoPedidosJob : IJob
     private static DateTime ObterReferencia(JobAgendadoOrigem origem, IJobExecutionContext context)
     {
         var agora = PaperFlowTime.Now;
-        if (origem == JobAgendadoOrigem.Agendado && context.Trigger is IDailyTimeIntervalTrigger)
+        var comMinuto = new DateTime(agora.Year, agora.Month, agora.Day, agora.Hour, agora.Minute, 0);
+        if (origem != JobAgendadoOrigem.Agendado)
+        {
+            return comMinuto;
+        }
+
+        if (context.Trigger is ICronTrigger cron)
+        {
+            var instante = new DateTimeOffset(DateTime.SpecifyKind(agora, DateTimeKind.Local));
+            return TimeZoneInfo.ConvertTime(instante, cron.TimeZone).DateTime.Date;
+        }
+
+        if (context.Trigger is IDailyTimeIntervalTrigger or ICalendarIntervalTrigger)
         {
             return agora.Date;
         }
 
-        return new DateTime(agora.Year, agora.Month, agora.Day, agora.Hour, agora.Minute, 0);
+        return comMinuto;
     }
 }

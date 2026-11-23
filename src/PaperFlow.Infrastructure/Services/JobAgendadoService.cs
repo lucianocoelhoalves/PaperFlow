@@ -88,7 +88,7 @@ public sealed class JobAgendadoService : IJobAgendadoService
         var email = job.Email.Trim();
 
         if (await context.JobsAgendados.AnyAsync(item =>
-                item.Nome.ToLower() == nome.ToLower() && (!inclusao || item.IdJobAgendado != job.IdJobAgendado)))
+                item.Nome.ToLower() == nome.ToLower() && (inclusao || item.IdJobAgendado != job.IdJobAgendado)))
         {
             erros.AddError(nameof(job.Nome), "Já existe um job com este nome.");
             return ServiceResult<JobAgendadoModel>.Fail("Revise os campos destacados.", erros.ToDictionary());
@@ -106,6 +106,7 @@ public sealed class JobAgendadoService : IJobAgendadoService
                 Tipo = JobAgendadoTipo.MovimentoPedidos,
                 Frequencia = job.Frequencia,
                 HoraDiaria = NormalizarHora(job.HoraDiaria),
+                DiasSemana = NormalizarDiasSemana(job.DiasSemana),
                 IntervaloMinutos = job.Frequencia == JobAgendadoFrequencia.Intervalo ? job.IntervaloMinutos : null,
                 Ativo = job.Ativo,
                 EnviarSemMovimentacao = job.EnviarSemMovimentacao,
@@ -126,6 +127,7 @@ public sealed class JobAgendadoService : IJobAgendadoService
             entidade.Email = email;
             entidade.Frequencia = job.Frequencia;
             entidade.HoraDiaria = NormalizarHora(job.HoraDiaria);
+            entidade.DiasSemana = NormalizarDiasSemana(job.DiasSemana);
             entidade.IntervaloMinutos = job.Frequencia == JobAgendadoFrequencia.Intervalo ? job.IntervaloMinutos : null;
             entidade.Ativo = job.Ativo;
             entidade.EnviarSemMovimentacao = job.EnviarSemMovimentacao;
@@ -251,4 +253,15 @@ public sealed class JobAgendadoService : IJobAgendadoService
 
     private static TimeSpan NormalizarHora(TimeSpan hora) =>
         new(hora.Hours, hora.Minutes, 0);
+
+    private static string NormalizarDiasSemana(string dias)
+    {
+        var normalizados = (dias ?? string.Empty)
+            .Where(caracter => caracter is >= '0' and <= '6')
+            .Distinct()
+            .OrderBy(caracter => caracter)
+            .ToArray();
+
+        return normalizados.Length == 0 ? "12345" : new string(normalizados);
+    }
 }

@@ -69,6 +69,12 @@ public class PaperFlowContext : DbContext
             .HasColumnType("time without time zone");
 
         modelBuilder.Entity<JobAgendadoModel>()
+            .Property(job => job.DiasSemana)
+            .IsRequired()
+            .HasMaxLength(7)
+            .HasDefaultValue("12345");
+
+        modelBuilder.Entity<JobAgendadoModel>()
             .HasIndex(job => job.Nome)
             .IsUnique();
 

@@ -29,11 +29,22 @@ public sealed class JobAgendadoValidator : ValidatorBase
             return errors;
         }
 
-        if (job.Frequencia == JobAgendadoFrequencia.Diaria)
+        if (job.Frequencia is JobAgendadoFrequencia.Diaria or JobAgendadoFrequencia.Semanal)
         {
             if (job.HoraDiaria < TimeSpan.Zero || job.HoraDiaria >= TimeSpan.FromDays(1))
             {
                 errors.AddError(nameof(job.HoraDiaria), "Informe um horário válido.");
+            }
+
+            if (job.Frequencia == JobAgendadoFrequencia.Semanal)
+            {
+                var dias = job.DiasSemana;
+                if (string.IsNullOrWhiteSpace(dias) ||
+                    dias.Length != dias.Distinct().Count() ||
+                    dias.Any(caracter => caracter is < '0' or > '6'))
+                {
+                    errors.AddError(nameof(job.DiasSemana), "Selecione ao menos um dia da semana.");
+                }
             }
         }
         else if (job.Frequencia == JobAgendadoFrequencia.Intervalo)

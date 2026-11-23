@@ -35,16 +35,7 @@
             <FieldError Erros="@Erros(nameof(Modelo.Frequencia))" />
         </div>
 
-        @if (Modelo.Frequencia == JobAgendadoFrequencia.Diaria)
-        {
-            <div class="pf-field pf-required pf-col-6 @(TemErro(nameof(Modelo.HoraDiaria)) ? "pf-field--invalid" : null)">
-                <RadzenFormField Text="Horário (HH:mm)">
-                    <RadzenTextBox @bind-Value="HoraTexto" Name="HoraDiaria" MaxLength="5" />
-                </RadzenFormField>
-                <FieldError Erros="@Erros(nameof(Modelo.HoraDiaria))" />
-            </div>
-        }
-        else
+        @if (Modelo.Frequencia == JobAgendadoFrequencia.Intervalo)
         {
             <div class="pf-field pf-required pf-col-6 @(TemErro(nameof(Modelo.IntervaloMinutos)) ? "pf-field--invalid" : null)">
                 <RadzenFormField Text="Intervalo (minutos)">
@@ -53,6 +44,29 @@
                 </RadzenFormField>
                 <FieldError Erros="@Erros(nameof(Modelo.IntervaloMinutos))" />
             </div>
+        }
+        else
+        {
+            <div class="pf-field pf-required pf-col-6 @(TemErro(nameof(Modelo.HoraDiaria)) ? "pf-field--invalid" : null)">
+                <RadzenFormField Text="Horário (HH:mm)">
+                    <RadzenTextBox @bind-Value="HoraTexto" Name="HoraDiaria" MaxLength="5" />
+                </RadzenFormField>
+                <FieldError Erros="@Erros(nameof(Modelo.HoraDiaria))" />
+            </div>
+
+            @if (Modelo.Frequencia == JobAgendadoFrequencia.Semanal)
+            {
+                <div class="pf-field pf-required pf-col-12 @(TemErro(nameof(Modelo.DiasSemana)) ? "pf-field--invalid" : null)">
+                    <RadzenFormField Text="Dias da semana">
+                        <RadzenDropDown TValue="IEnumerable<int>"
+                                        Data="@DiasSemanaOpcoes"
+                                        @bind-Value="DiasSelecionados"
+                                        ValueProperty="Valor" TextProperty="Texto"
+                                        Multiple="true" Chips="true" Name="DiasSemana" />
+                    </RadzenFormField>
+                    <FieldError Erros="@Erros(nameof(Modelo.DiasSemana))" />
+                </div>
+            }
         }
 
         <div class="pf-field pf-col-6">
@@ -82,14 +96,33 @@
         public string Texto { get; set; }
     }
 
+    private sealed class DiaSemanaOption
+    {
+        public int Valor { get; set; }
+        public string Texto { get; set; }
+    }
+
     private readonly FrequenciaOption[] Frequencias =
     {
         new() { Valor = JobAgendadoFrequencia.Diaria, Texto = "Diária" },
-        new() { Valor = JobAgendadoFrequencia.Intervalo, Texto = "Por intervalo" }
+        new() { Valor = JobAgendadoFrequencia.Intervalo, Texto = "Por intervalo" },
+        new() { Valor = JobAgendadoFrequencia.Semanal, Texto = "Semanal" }
+    };
+
+    private readonly DiaSemanaOption[] DiasSemanaOpcoes =
+    {
+        new() { Valor = 1, Texto = "Segunda" },
+        new() { Valor = 2, Texto = "Terça" },
+        new() { Valor = 3, Texto = "Quarta" },
+        new() { Valor = 4, Texto = "Quinta" },
+        new() { Valor = 5, Texto = "Sexta" },
+        new() { Valor = 6, Texto = "Sábado" },
+        new() { Valor = 0, Texto = "Domingo" }
     };
 
     private JobAgendadoModel Modelo = new();
     private string HoraTexto = "08:00";
+    private IEnumerable<int> DiasSelecionados = new[] { 1, 2, 3, 4, 5 };
     private IDictionary<string, string[]> _erros = new Dictionary<string, string[]>();
     private bool Inclusao => IdJobAgendado == 0;
 
@@ -103,6 +136,10 @@
 
         Modelo = await Api.GetAsync<JobAgendadoModel>($"jobsagendados/{IdJobAgendado}") ?? new JobAgendadoModel();
         HoraTexto = $"{Modelo.HoraDiaria.Hours:00}:{Modelo.HoraDiaria.Minutes:00}";
+        var dias = Modelo.ObterDiasSemana();
+        DiasSelecionados = dias.Count == 0
+            ? new[] { 1, 2, 3, 4, 5 }
+            : dias.Select(dia => (int)dia).ToArray();
     }
 
     private string[] Erros(string campo) => _erros.TryGetValue(campo, out var mensagens) ? mensagens : null;
@@ -111,7 +148,7 @@
 
     private bool AplicarHora()
     {
-        if (Modelo.Frequencia != JobAgendadoFrequencia.Diaria)
+        if (Modelo.Frequencia is not (JobAgendadoFrequencia.Diaria or JobAgendadoFrequencia.Semanal))
         {
             return true;
         }
@@ -135,6 +172,13 @@
             Notificacoes.Error("Revise o horário informado.");
             return;
         }
+
+        Modelo.DiasSemana = new string((DiasSelecionados ?? Enumerable.Empty<int>())
+            .Where(dia => dia is >= 0 and <= 6)
+            .Distinct()
+            .OrderBy(dia => dia)
+            .Select(dia => (char)('0' + dia))
+            .ToArray());
 
         var resultado = Inclusao
             ? await Api.PostAsync("jobsagendados", Modelo)

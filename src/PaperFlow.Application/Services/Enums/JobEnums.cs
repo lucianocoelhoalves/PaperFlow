@@ -8,7 +8,8 @@ public enum JobAgendadoTipo
 public enum JobAgendadoFrequencia
 {
     Diaria = 1,
-    Intervalo = 2
+    Intervalo = 2,
+    Semanal = 3
 }
 
 public enum JobAgendadoOrigem

@@ -24,6 +24,8 @@ public class JobAgendadoModel
 
     public TimeSpan HoraDiaria { get; set; } = new(8, 0, 0);
 
+    public string DiasSemana { get; set; } = "12345";
+
     public int? IntervaloMinutos { get; set; }
 
     public bool Ativo { get; set; } = true;
@@ -54,10 +56,25 @@ public class JobAgendadoModel
     };
 
     [NotMapped]
-    public string DescricaoFrequencia => Frequencia == JobAgendadoFrequencia.Diaria
-        ? $"Diária às {HoraDiaria.Hours:00}:{HoraDiaria.Minutes:00}"
-        : $"A cada {IntervaloMinutos ?? 0} minuto(s)";
+    public string DescricaoFrequencia => Frequencia switch
+    {
+        JobAgendadoFrequencia.Diaria => $"Diária às {HoraDiaria.Hours:00}:{HoraDiaria.Minutes:00}",
+        JobAgendadoFrequencia.Semanal =>
+            $"Semanal ({string.Join(", ", ObterDiasSemana().Select(dia => SiglasDiasSemana[(int)dia]))}) às {HoraDiaria.Hours:00}:{HoraDiaria.Minutes:00}",
+        _ => $"A cada {IntervaloMinutos ?? 0} minuto(s)"
+    };
 
     [NotMapped]
     public bool PodeExcluir { get; set; } = true;
+
+    private static readonly string[] SiglasDiasSemana = { "Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb" };
+
+    public IReadOnlyList<DayOfWeek> ObterDiasSemana() =>
+        string.IsNullOrWhiteSpace(DiasSemana)
+            ? Array.Empty<DayOfWeek>()
+            : DiasSemana.Where(caracter => caracter is >= '0' and <= '6')
+                .Select(caracter => (DayOfWeek)(caracter - '0'))
+                .Distinct()
+                .OrderBy(dia => dia)
+                .ToArray();
 }

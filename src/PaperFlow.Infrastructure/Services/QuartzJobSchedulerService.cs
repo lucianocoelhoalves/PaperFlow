@@ -36,16 +36,10 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
 
     public async Task SincronizarAsync(JobAgendadoModel job)
     {
-        var jobKey = CriarJobKey(job.IdJobAgendado);
         var triggerKey = CriarTriggerKey(job.IdJobAgendado);
-        var jobDetail = JobBuilder.Create<MovimentoPedidosJob>()
-            .WithIdentity(jobKey)
-            .DisallowConcurrentExecution()
-            .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
-            .Build();
+        var trigger = CriarTrigger(job, CriarJobKey(job.IdJobAgendado), triggerKey);
 
-        var trigger = CriarTrigger(job, jobKey, triggerKey);
-        await _scheduler.ScheduleJob(jobDetail, trigger, new ScheduleJobOptions
+        await _scheduler.ScheduleJob(CriarJobDetail(job.IdJobAgendado), trigger, new ScheduleJobOptions
         {
             Replace = true,
             Paused = !job.Ativo
@@ -75,18 +69,24 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
             throw new InvalidOperationException("Job agendado não encontrado.");
         }
 
-        if (await _scheduler.GetJobDetail(CriarJobKey(idJobAgendado)) == null)
+        var jobKey = CriarJobKey(idJobAgendado);
+        if (await _scheduler.GetJobDetail(jobKey) == null)
         {
-            await SincronizarAsync(job);
+            await _scheduler.AddJob(CriarJobDetail(idJobAgendado), new AddJobOptions
+            {
+                StoreNonDurableWhileAwaitingScheduling = true
+            });
         }
 
-        var dados = new JobDataMap
-        {
-            [JobConstants.IdJobAgendadoKey] = idJobAgendado,
-            [JobConstants.OrigemKey] = JobAgendadoOrigem.Manual.ToString()
-        };
+        var trigger = TriggerBuilder.Create()
+            .WithIdentity(CriarTriggerKeyManual(idJobAgendado))
+            .ForJob(jobKey)
+            .UsingJobData(JobConstants.IdJobAgendadoKey, idJobAgendado)
+            .UsingJobData(JobConstants.OrigemKey, JobAgendadoOrigem.Manual.ToString())
+            .StartNow()
+            .Build();
 
-        await _scheduler.TriggerJob(CriarJobKey(idJobAgendado), dados);
+        await _scheduler.ScheduleJob(trigger, new ScheduleJobOptions());
     }
 
     public async Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids)
@@ -124,29 +124,51 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
         return resultado;
     }
 
+    private static IJobDetail CriarJobDetail(int idJobAgendado) =>
+        JobBuilder.Create<MovimentoPedidosJob>()
+            .WithIdentity(CriarJobKey(idJobAgendado))
+            .DisallowConcurrentExecution()
+            .UsingJobData(JobConstants.IdJobAgendadoKey, idJobAgendado)
+            .Build();
+
     private static ITrigger CriarTrigger(
         JobAgendadoModel job,
         JobKey jobKey,
         TriggerKey triggerKey)
     {
         var agora = new DateTimeOffset(DateTime.SpecifyKind(PaperFlowTime.Now, DateTimeKind.Local));
+        var inicio = job.Frequencia switch
+        {
+            JobAgendadoFrequencia.Intervalo => agora.AddMinutes(job.IntervaloMinutos ?? 5),
+            JobAgendadoFrequencia.Diaria => ProximoHorarioDiario(agora, job.HoraDiaria),
+            _ => agora
+        };
+
         var builder = TriggerBuilder.Create()
             .WithIdentity(triggerKey)
             .ForJob(jobKey)
             .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
             .UsingJobData(JobConstants.OrigemKey, JobAgendadoOrigem.Agendado.ToString())
-            .StartAt(job.Frequencia == JobAgendadoFrequencia.Intervalo
-                ? agora.AddMinutes(job.IntervaloMinutos ?? 5)
-                : agora);
+            .StartAt(inicio);
 
         if (job.Frequencia == JobAgendadoFrequencia.Diaria)
         {
-            var hora = new TimeOnly(job.HoraDiaria.Hours, job.HoraDiaria.Minutes, job.HoraDiaria.Seconds);
-            return builder.WithSchedule(DailyTimeIntervalScheduleBuilder.Create()
-                .OnEveryDay()
-                .StartingDailyAt(hora)
-                .WithInterval(1, IntervalUnit.Day)
-                .WithMisfireInstruction(DailyTimeIntervalTriggerMisfireInstruction.DoNothing))
+            return builder.WithSchedule(CalendarIntervalScheduleBuilder.Create()
+                    .WithInterval(1, IntervalUnit.Day)
+                    .WithMisfireInstruction(CalendarIntervalTriggerMisfireInstruction.DoNothing))
+                .Build();
+        }
+
+        if (job.Frequencia == JobAgendadoFrequencia.Semanal)
+        {
+            var expressao = CronExpressionBuilder.Create()
+                .AtTime(new TimeOnly(job.HoraDiaria.Hours, job.HoraDiaria.Minutes))
+                .WithDaysOfWeek(job.ObterDiasSemana().ToArray())
+                .Build();
+
+            return builder.WithSchedule(CronScheduleBuilder.Create(expressao)
+                    .InTimeZone(TimeZoneInfo.FindSystemTimeZoneById(JobConstants.FusoHorario))
+                    .WithMisfireInstruction(CronTriggerMisfireInstruction.DoNothing))
                 .Build();
         }
 
@@ -157,11 +179,24 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
             .Build();
     }
 
+    private static DateTimeOffset ProximoHorarioDiario(DateTimeOffset agora, TimeSpan hora)
+    {
+        var candidato = new DateTimeOffset(
+            agora.Year, agora.Month, agora.Day,
+            hora.Hours, hora.Minutes, hora.Seconds,
+            agora.Offset);
+
+        return candidato > agora ? candidato : candidato.AddDays(1);
+    }
+
     private static JobKey CriarJobKey(int idJobAgendado) =>
         new(JobConstants.NomeJob(idJobAgendado), JobConstants.JobGroup);
 
     private static TriggerKey CriarTriggerKey(int idJobAgendado) =>
         new(JobConstants.NomeJob(idJobAgendado), JobConstants.TriggerGroup);
+
+    private static TriggerKey CriarTriggerKeyManual(int idJobAgendado) =>
+        new($"{JobConstants.NomeJob(idJobAgendado)}-manual-{Guid.NewGuid():N}", JobConstants.ManualTriggerGroup);
 
     private static int ParseJobId(string nome)
     {

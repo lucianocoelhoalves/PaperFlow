@@ -78,6 +78,13 @@ namespace PaperFlow.Migrations
                     b.Property<DateTime?>("DataCriacao")
                         .HasColumnType("timestamp without time zone");
 
+                    b.Property<string>("DiasSemana")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)")
+                        .HasDefaultValue("12345");
+
                     b.Property<string>("Email")
                         .IsRequired()
                         .HasMaxLength(128)

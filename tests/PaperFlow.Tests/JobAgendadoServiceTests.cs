@@ -68,6 +68,43 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task SalvarAsync_AlteracaoMesmoNome_DevePermitir()
+    {
+        await _service.SalvarAsync(NovoJob("Relatório diário"), inclusao: true);
+        var job = Assert.Single(await ListarJobsAsync());
+        var alteracao = NovoJob("RELATÓRIO DIÁRIO");
+        alteracao.IdJobAgendado = job.IdJobAgendado;
+        alteracao.Email = "outro@example.com";
+
+        var resultado = await _service.SalvarAsync(alteracao, inclusao: false);
+
+        Assert.True(resultado.Success);
+        Assert.Equal("Job agendado alterado com sucesso.", resultado.Message);
+        var alterado = Assert.Single(await ListarJobsAsync());
+        Assert.Equal(job.IdJobAgendado, alterado.IdJobAgendado);
+        Assert.Equal("RELATÓRIO DIÁRIO", alterado.Nome);
+        Assert.Equal("outro@example.com", alterado.Email);
+    }
+
+    [Fact]
+    public async Task SalvarAsync_AlteracaoParaNomeExistente_DeveRetornarErro()
+    {
+        await _service.SalvarAsync(NovoJob("Relatório A"), inclusao: true);
+        await _service.SalvarAsync(NovoJob("Relatório B"), inclusao: true);
+        var jobs = await ListarJobsAsync();
+        var origem = jobs.Single(item => item.Nome == "Relatório A");
+        var destino = jobs.Single(item => item.Nome == "Relatório B");
+        var alteracao = NovoJob(destino.Nome);
+        alteracao.IdJobAgendado = origem.IdJobAgendado;
+
+        var resultado = await _service.SalvarAsync(alteracao, inclusao: false);
+
+        Assert.False(resultado.Success);
+        Assert.Equal(new[] { "Já existe um job com este nome." }, resultado.Errors["Nome"]);
+        Assert.Equal(2, (await ListarJobsAsync()).Count);
+    }
+
+    [Fact]
     public async Task SalvarAsync_IntervaloForaDaFaixa_DeveRetornarErro()
     {
         var job = NovoJob();
@@ -82,6 +119,68 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             resultado.Errors[nameof(JobAgendadoModel.IntervaloMinutos)]);
         Assert.Empty(await ListarJobsAsync());
         Assert.Empty(_scheduler.Sincronizados);
+    }
+
+    [Fact]
+    public async Task SalvarAsync_FrequenciaSemanal_DevePersistirDiasEHorario()
+    {
+        var job = NovoJob("Movimentação semanal");
+        job.Frequencia = JobAgendadoFrequencia.Semanal;
+        job.HoraDiaria = new TimeSpan(8, 0, 0);
+        job.DiasSemana = "12345";
+        job.IntervaloMinutos = 99;
+
+        var resultado = await _service.SalvarAsync(job, inclusao: true);
+
+        Assert.True(resultado.Success);
+        var persistido = Assert.Single(await ListarJobsAsync());
+        Assert.Equal(JobAgendadoFrequencia.Semanal, persistido.Frequencia);
+        Assert.Equal("12345", persistido.DiasSemana);
+        Assert.Equal(new TimeSpan(8, 0, 0), persistido.HoraDiaria);
+        Assert.Null(persistido.IntervaloMinutos);
+        Assert.Equal("Semanal (Seg, Ter, Qua, Qui, Sex) às 08:00", persistido.DescricaoFrequencia);
+    }
+
+    [Fact]
+    public async Task SalvarAsync_FrequenciaSemanalSemDias_DeveRetornarErro()
+    {
+        var job = NovoJob("Semanal sem dias");
+        job.Frequencia = JobAgendadoFrequencia.Semanal;
+        job.DiasSemana = string.Empty;
+
+        var resultado = await _service.SalvarAsync(job, inclusao: true);
+
+        Assert.False(resultado.Success);
+        Assert.Equal(
+            new[] { "Selecione ao menos um dia da semana." },
+            resultado.Errors[nameof(JobAgendadoModel.DiasSemana)]);
+        Assert.Empty(await ListarJobsAsync());
+        Assert.Empty(_scheduler.Sincronizados);
+    }
+
+    [Fact]
+    public async Task SalvarAsync_AlteracaoSemanal_DevePreservarDiasNasRevalidacoes()
+    {
+        var job = NovoJob("Semanal");
+        job.Frequencia = JobAgendadoFrequencia.Semanal;
+        job.DiasSemana = "12345";
+        await _service.SalvarAsync(job, inclusao: true);
+        var persistido = Assert.Single(await ListarJobsAsync());
+
+        var alteracao = NovoJob("Semanal");
+        alteracao.IdJobAgendado = persistido.IdJobAgendado;
+        alteracao.Frequencia = JobAgendadoFrequencia.Semanal;
+        alteracao.HoraDiaria = new TimeSpan(8, 0, 0);
+        alteracao.DiasSemana = "135";
+
+        var resultadoEdicao = await _service.SalvarAsync(alteracao, inclusao: false);
+        Assert.True(resultadoEdicao.Success);
+        Assert.Equal("135", Assert.Single(await ListarJobsAsync()).DiasSemana);
+
+        await _service.AlternarAtivoAsync(persistido.IdJobAgendado, ativo: false);
+        await _service.AlternarAtivoAsync(persistido.IdJobAgendado, ativo: true);
+
+        Assert.Equal("135", Assert.Single(await ListarJobsAsync()).DiasSemana);
     }
 
     [Fact]
