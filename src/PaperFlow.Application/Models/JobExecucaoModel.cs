@@ -52,6 +52,7 @@ public class JobExecucaoModel
         JobExecucaoStatus.Executando => "Executando",
         JobExecucaoStatus.Concluido => "Concluído",
         JobExecucaoStatus.Falhou => "Falhou",
+        JobExecucaoStatus.Cancelado => "Cancelado",
         _ => Status.ToString()
     };
 

@@ -15,6 +15,10 @@ public interface IJobExecucaoService
 
     Task<ServiceResult> FalharAsync(int idJobExecucao, string motivo);
 
+    Task<ServiceResult> FalharAsync(int idJobExecucao, JobExecucaoResultado resultado);
+
+    Task<ServiceResult> CancelarAsync(int idJobExecucao);
+
     Task<ServiceResult> RegistrarEmailAsync(
         int idJobExecucao,
         string destinatario,

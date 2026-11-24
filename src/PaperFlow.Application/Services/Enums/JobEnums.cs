@@ -23,7 +23,8 @@ public enum JobExecucaoStatus
     Aguardando = 0,
     Executando = 1,
     Concluido = 2,
-    Falhou = 3
+    Falhou = 3,
+    Cancelado = 4
 }
 
 public enum JobEmailStatus

@@ -357,6 +357,12 @@ public class JobAgendadoStartupHostedServiceTests
         public Task<ServiceResult> FalharAsync(int idJobExecucao, string motivo) =>
             Task.FromException<ServiceResult>(new NotSupportedException());
 
+        public Task<ServiceResult> FalharAsync(int idJobExecucao, JobExecucaoResultado resultado) =>
+            Task.FromException<ServiceResult>(new NotSupportedException());
+
+        public Task<ServiceResult> CancelarAsync(int idJobExecucao) =>
+            Task.FromException<ServiceResult>(new NotSupportedException());
+
         public Task<ServiceResult> RegistrarEmailAsync(
             int idJobExecucao,
             string destinatario,
