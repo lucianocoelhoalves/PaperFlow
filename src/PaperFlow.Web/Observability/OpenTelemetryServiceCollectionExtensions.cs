@@ -3,6 +3,7 @@ using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Npgsql;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -14,6 +15,8 @@ public static class OpenTelemetryServiceCollectionExtensions
     public const string ServiceName = "PaperFlow";
     public const string ConsoleExporterEnabledKey = "OpenTelemetry:ConsoleExporter:Enabled";
 
+    private const string NpgsqlMeterName = "Npgsql";
+
     public static IServiceCollection AddPaperFlowOpenTelemetry(
         this IServiceCollection services,
         IConfiguration configuration,
@@ -21,6 +24,8 @@ public static class OpenTelemetryServiceCollectionExtensions
     {
         var consoleExporterEnabled = environment.IsDevelopment()
             && configuration.GetValue<bool>(ConsoleExporterEnabledKey);
+
+        _ = NpgsqlExceptionSanitizer.Obter();
 
         services.AddOpenTelemetry()
             .ConfigureResource(resource =>
@@ -37,7 +42,8 @@ public static class OpenTelemetryServiceCollectionExtensions
             })
             .WithTracing(tracing =>
             {
-                tracing.AddAspNetCoreInstrumentation(options =>
+                tracing.AddProcessor(new NpgsqlSensitiveDataProcessor())
+                    .AddAspNetCoreInstrumentation(options =>
                     {
                         options.EnrichWithException = (activity, _) => RemoverDadosDeUrl(activity);
                         options.EnrichWithHttpResponse = (activity, _) => RemoverDadosDeUrl(activity);
@@ -46,7 +52,8 @@ public static class OpenTelemetryServiceCollectionExtensions
                     {
                         options.EnrichWithException = (activity, _) => RemoverDadosDeUrl(activity);
                         options.EnrichWithHttpResponseMessage = (activity, _) => RemoverDadosDeUrl(activity);
-                    });
+                    })
+                    .AddNpgsql();
 
                 if (consoleExporterEnabled)
                 {
@@ -57,7 +64,21 @@ public static class OpenTelemetryServiceCollectionExtensions
             {
                 metrics.AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
-                    .AddRuntimeInstrumentation();
+                    .AddRuntimeInstrumentation()
+                    .AddNpgsqlInstrumentation()
+                    .AddView(instrument =>
+                        instrument.Meter.Name == NpgsqlMeterName
+                            ? new MetricStreamConfiguration
+                            {
+                                TagKeys =
+                                [
+                                    "db.client.connection.state",
+                                    "db.system.name",
+                                    "server.address",
+                                    "server.port"
+                                ]
+                            }
+                            : null);
 
                 if (consoleExporterEnabled)
                 {

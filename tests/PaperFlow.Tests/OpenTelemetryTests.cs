@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
@@ -18,6 +19,15 @@ namespace PaperFlow.Tests;
 [Collection("OpenTelemetry")]
 public class OpenTelemetryTests
 {
+    private const string ConnectionStringSegredo =
+        "Host=127.0.0.1;Port=1;Username=usuario_segredo;Password=senha_segreda;Database=db_segredo;Timeout=1;Pooling=false";
+
+    private const string ConnectionStringPoolSegredo =
+        "Host=127.0.0.1;Port=1;Username=usuario_segredo;Password=senha_segreda;Database=db_segredo;Timeout=1";
+
+    private const string SqlSensivel =
+        "SELECT * FROM clientes WHERE email='victim@example.com' AND senha='senha_segredo'";
+
     [Fact]
     public void Registro_DeveRegistrarProvidersDeTracesEMetrics()
     {
@@ -118,6 +128,97 @@ public class OpenTelemetryTests
         Assert.True(nomes.Any(nome => nome.Contains("gc", StringComparison.OrdinalIgnoreCase)), string.Join(", ", nomes));
         Assert.True(nomes.Any(nome => nome.Contains("thread", StringComparison.OrdinalIgnoreCase)), string.Join(", ", nomes));
         Assert.True(nomes.Any(nome => nome.Contains("exception", StringComparison.OrdinalIgnoreCase)), string.Join(", ", nomes));
+    }
+
+    [Fact]
+    public void Npgsql_DeveRemoverSqlParametrosEMensagensDeExcecaoDosSpans()
+    {
+        var builder = CriarBuilder("Testing", consoleExporterEnabled: false);
+        var coletores = AdicionarColetores(builder);
+        using var provider = builder.Services.BuildServiceProvider();
+        var tracerProvider = provider.GetRequiredService<TracerProvider>();
+        using var source = new ActivitySource("Npgsql", "10.0.3");
+
+        using (var atividade = source.StartActivity(SqlSensivel, ActivityKind.Client))
+        {
+            Assert.NotNull(atividade);
+            atividade.SetTag("db.query.text", SqlSensivel);
+            atividade.SetTag("db.stored_procedure.name", "sp_segredo");
+            atividade.SetTag("db.collection.name", "clientes_segredo");
+            atividade.SetTag("db.namespace", "db_segredo");
+            atividade.SetTag("db.npgsql.data_source", ConnectionStringSegredo);
+            atividade.SetStatus(ActivityStatusCode.Error, SqlSensivel);
+            atividade.AddException(new InvalidOperationException(SqlSensivel));
+        }
+
+        Assert.True(tracerProvider.ForceFlush());
+        var span = coletores.Spans.Spans.FirstOrDefault(item =>
+            item.Source.Name == "Npgsql");
+
+        Assert.True(span is not null, DescreverSpans(coletores.Spans.Spans));
+        Assert.Equal("postgresql", span.DisplayName);
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.False(TemTag(span, "db.query.text"));
+        Assert.False(TemTag(span, "db.npgsql.data_source"));
+        Assert.DoesNotContain(span.TagObjects, tag => ContemSegredo(tag.Key) || ContemSegredo(tag.Value));
+        Assert.DoesNotContain(span.Events, evento =>
+            evento.Tags.Any(tag => ContemSegredo(tag.Key) || ContemSegredo(tag.Value)));
+        Assert.DoesNotContain(
+            "senha_segredo",
+            span.StatusDescription ?? string.Empty,
+            StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(span.Events, evento =>
+            evento.Name == "exception"
+            && evento.Tags.Any(tag =>
+                tag.Key == "exception.message" && tag.Value?.ToString() == "database error"));
+    }
+
+    [Fact]
+    public async Task Npgsql_DeveGerarSpanDeConexaoComContinuidadeW3CESemDadosSensiveis()
+    {
+        var builder = CriarBuilder("Testing", consoleExporterEnabled: false);
+        var coletores = AdicionarColetores(builder);
+        using var provider = builder.Services.BuildServiceProvider();
+        _ = provider.GetRequiredService<TracerProvider>();
+        using var pai = new Activity("pai-npgsql");
+        pai.ActivityTraceFlags = ActivityTraceFlags.Recorded;
+        pai.Start();
+        using var conexao = new NpgsqlConnection(ConnectionStringSegredo);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => conexao.OpenAsync());
+
+        var span = coletores.Spans.Spans.FirstOrDefault(item =>
+            item.Source.Name == "Npgsql");
+
+        Assert.True(span is not null, DescreverSpans(coletores.Spans.Spans));
+        Assert.Equal(pai.TraceId, span.TraceId);
+        Assert.Equal(pai.SpanId, span.ParentSpanId);
+        Assert.Equal("postgresql", span.DisplayName);
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.DoesNotContain(span.TagObjects, tag => ContemSegredo(tag.Key) || ContemSegredo(tag.Value));
+        Assert.DoesNotContain(span.Events, evento =>
+            evento.Tags.Any(tag => ContemSegredo(tag.Key) || ContemSegredo(tag.Value)));
+    }
+
+    [Fact]
+    public void Npgsql_DeveColetarMetricasNativasSemNomeDoPoolSensivel()
+    {
+        var builder = CriarBuilder("Testing", consoleExporterEnabled: false);
+        var coletores = AdicionarColetores(builder);
+        using var provider = builder.Services.BuildServiceProvider();
+        _ = provider.GetRequiredService<MeterProvider>();
+        using var dataSource = NpgsqlDataSource.Create(ConnectionStringPoolSegredo);
+
+        Assert.True(coletores.Reader.Collect(10_000));
+
+        var nomes = coletores.Metricas.Nomes.ToArray();
+        Assert.Contains("db.client.connection.count", nomes);
+        Assert.Contains("db.client.connection.max", nomes);
+        Assert.NotEmpty(coletores.Metricas.Pontos);
+        Assert.DoesNotContain(coletores.Metricas.Pontos, ponto =>
+            ponto.ContainsKey("db.client.connection.pool.name"));
+        Assert.DoesNotContain(coletores.Metricas.Pontos, ponto =>
+            ponto.Keys.Any(ContemSegredo) || ponto.Values.Any(ContemSegredo));
     }
 
     [Fact]
@@ -237,6 +338,15 @@ public class OpenTelemetryTests
     private static bool TemTag(Activity activity, string nome) =>
         activity.TagObjects.Any(tag => tag.Key == nome);
 
+    private static bool ContemSegredo(object? valor) =>
+        valor?.ToString() is { } texto
+        && (texto.Contains("senha_segredo", StringComparison.OrdinalIgnoreCase)
+            || texto.Contains("usuario_segredo", StringComparison.OrdinalIgnoreCase)
+            || texto.Contains("db_segredo", StringComparison.OrdinalIgnoreCase)
+            || texto.Contains("victim@example.com", StringComparison.OrdinalIgnoreCase)
+            || texto.Contains("clientes_segredo", StringComparison.OrdinalIgnoreCase)
+            || texto.Contains("sp_segredo", StringComparison.OrdinalIgnoreCase));
+
     private sealed record TraceInfoResposta(string? TraceId, string? SpanId);
 
     private sealed record Coletores(
@@ -255,11 +365,24 @@ public class OpenTelemetryTests
     {
         public List<string> Nomes { get; } = new();
 
+        public List<Dictionary<string, object?>> Pontos { get; } = new();
+
         public override ExportResult Export(in Batch<Metric> batch)
         {
             foreach (var metric in batch)
             {
                 Nomes.Add(metric.Name);
+
+                foreach (var ponto in metric.GetMetricPoints())
+                {
+                    var tags = new Dictionary<string, object?>();
+                    foreach (var tag in ponto.Tags)
+                    {
+                        tags[tag.Key] = tag.Value;
+                    }
+
+                    Pontos.Add(tags);
+                }
             }
 
             return ExportResult.Success;
