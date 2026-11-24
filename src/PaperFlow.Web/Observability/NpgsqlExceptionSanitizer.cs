@@ -17,6 +17,7 @@ internal sealed class NpgsqlExceptionSanitizer
                 string.Equals(source.Name, NpgsqlSourceName, StringComparison.Ordinal),
             ExceptionRecorder = (_, exception, ref tags) =>
             {
+                tags.Clear();
                 tags.Add(new("exception.message", "database error"));
                 tags.Add(new("exception.stacktrace", string.Empty));
                 tags.Add(new("exception.type", exception.GetType().FullName ?? "System.Exception"));

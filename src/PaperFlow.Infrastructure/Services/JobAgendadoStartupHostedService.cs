@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using PaperFlow.Observability;
 
 namespace PaperFlow.Services;
 
@@ -35,7 +36,12 @@ public sealed class JobAgendadoStartupHostedService : IHostedService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Falha durante a inicialização dos jobs agendados.");
+            var campos = ExceptionLogging.ObterCampos(ex);
+            _logger.LogError(
+                "Falha durante a inicialização dos jobs agendados. ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
             throw;
         }
     }

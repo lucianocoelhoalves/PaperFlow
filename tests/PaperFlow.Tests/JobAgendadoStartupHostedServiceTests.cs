@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using PaperFlow.Models;
 using PaperFlow.Services;
 using PaperFlow.Services.Enums;
@@ -32,9 +33,11 @@ public class JobAgendadoStartupHostedServiceTests
     }
 
     [Fact]
-    public async Task StartAsync_QuandoFalha_DeveRegistrarExcecaoEPropagar()
+    public async Task StartAsync_QuandoFalha_DeveRegistrarLogSeguroEPropagar()
     {
-        var falha = new InvalidOperationException("segredo");
+        var falha = new InvalidOperationException(
+            "segredo",
+            new PostgresException("detalhe-secreto", "ERROR", "ERROR", "23505"));
         var scheduler = new SchedulerFalso { Falha = falha };
         var execucoes = new ExecucoesFalso();
         var logger = new TestLogger<JobAgendadoStartupHostedService>();
@@ -52,9 +55,15 @@ public class JobAgendadoStartupHostedServiceTests
         Assert.Contains("Sincronização de jobs iniciada.", logger.Entries.Select(item => item.Message));
         var entry = Assert.Single(logger.Entries, item => item.Level == LogLevel.Error);
         Assert.Equal(LogLevel.Error, entry.Level);
-        Assert.Same(falha, entry.Exception);
-        Assert.Equal("Falha durante a inicialização dos jobs agendados.", entry.Message);
+        Assert.Null(entry.Exception);
+        Assert.Equal("System.InvalidOperationException", entry.Values["ExceptionType"]);
+        Assert.Equal("Npgsql.PostgresException", entry.Values["DatabaseExceptionType"]);
+        Assert.Equal("23505", entry.Values["SqlState"]);
+        Assert.StartsWith("Falha durante a inicialização dos jobs agendados.", entry.Message);
         Assert.DoesNotContain("segredo", entry.Message);
+        Assert.DoesNotContain("detalhe-secreto", entry.Message);
+        Assert.DoesNotContain("segredo", entry.Values.Values.OfType<string>());
+        Assert.DoesNotContain("detalhe-secreto", entry.Values.Values.OfType<string>());
         Assert.DoesNotContain("concluída", logger.Entries.Select(item => item.Message));
     }
 

@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using PaperFlow.Components.Pages;
 using PaperFlow.Services;
 
@@ -35,10 +36,15 @@ public class HomeTests
 
         var entry = Assert.Single(logger.Entries);
         Assert.Equal(LogLevel.Error, entry.Level);
-        Assert.Same(api.Falha, entry.Exception);
+        Assert.Null(entry.Exception);
         Assert.Contains("Falha ao carregar o dashboard.", entry.Message);
+        Assert.Equal("System.InvalidOperationException", entry.Values["ExceptionType"]);
+        Assert.Equal("Npgsql.PostgresException", entry.Values["DatabaseExceptionType"]);
+        Assert.Equal("23505", entry.Values["SqlState"]);
         Assert.DoesNotContain("senha-secreta", entry.Message);
+        Assert.DoesNotContain("detalhe-secreto", entry.Message);
         Assert.DoesNotContain("senha-secreta", entry.Values.Values.OfType<string>());
+        Assert.DoesNotContain("detalhe-secreto", entry.Values.Values.OfType<string>());
     }
 
     private static void DefinirMembro(object destino, string nome, object valor)
@@ -76,7 +82,9 @@ public class HomeTests
 
     private sealed class ApiFalso : IApiClient
     {
-        public InvalidOperationException Falha { get; } = new("senha-secreta");
+        public Exception Falha { get; } = new InvalidOperationException(
+            "senha-secreta",
+            new PostgresException("detalhe-secreto", "ERROR", "ERROR", "23505"));
 
         public Task<T> GetAsync<T>(string rota) => Task.FromException<T>(Falha);
 

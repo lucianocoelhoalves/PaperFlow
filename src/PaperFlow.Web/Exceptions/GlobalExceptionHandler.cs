@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using PaperFlow.Observability;
 
 namespace PaperFlow.Exceptions;
 
@@ -24,10 +25,13 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
 
         activity?.SetStatus(ActivityStatusCode.Error);
 
+        var campos = ExceptionLogging.ObterCampos(exception);
+
         _logger.LogError(
-            exception,
-            "Exceção não tratada. Tipo={ExceptionType}; Metodo={RequestMethod}; Path={RequestPath}; StatusCode={StatusCode}; TraceId={TraceId}; SpanId={SpanId}; RequestTraceIdentifier={RequestTraceIdentifier}",
-            exception.GetType().FullName,
+            "Exceção não tratada. Tipo={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}; Metodo={RequestMethod}; Path={RequestPath}; StatusCode={StatusCode}; TraceId={TraceId}; SpanId={SpanId}; RequestTraceIdentifier={RequestTraceIdentifier}",
+            campos.ExceptionType,
+            campos.DatabaseExceptionType,
+            campos.SqlState,
             httpContext.Request.Method,
             httpContext.Request.Path.Value,
             StatusCodes.Status500InternalServerError,

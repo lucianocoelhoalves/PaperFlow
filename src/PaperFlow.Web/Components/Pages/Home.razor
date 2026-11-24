@@ -1,6 +1,7 @@
 @page "/"
 @using System.Globalization
 @using Microsoft.Extensions.Logging
+@using PaperFlow.Observability
 @using PaperFlow.Services.Enums
 @inject IApiClient Api
 @inject IAppNotificationService Notificacoes
@@ -568,11 +569,14 @@ else
         }
         catch (Exception ex)
         {
+            var campos = ExceptionLogging.ObterCampos(ex);
             Logger.LogError(
-                ex,
-                "Falha ao carregar o dashboard. Operacao={Operacao}; Periodo={Periodo}",
+                "Falha ao carregar o dashboard. Operacao={Operacao}; Periodo={Periodo}; ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
                 nameof(CarregarAsync),
-                Periodo);
+                Periodo,
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
             Notificacoes.Error("Não foi possível carregar os dados do dashboard.");
             Dados = null;
         }
