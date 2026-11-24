@@ -112,6 +112,9 @@ public class JobAgendadoStartupHostedServiceTests
 
         public Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(new JobSchedulerDiagnostico());
+
+        public Task<JobSchedulerReparo> RepararAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new JobSchedulerReparo());
     }
 
     private sealed class ExecucoesFalso : IJobExecucaoService

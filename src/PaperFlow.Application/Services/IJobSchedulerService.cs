@@ -10,4 +10,5 @@ public interface IJobSchedulerService
     Task DispararAgoraAsync(int idJobAgendado);
     Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids);
     Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default);
+    Task<JobSchedulerReparo> RepararAsync(CancellationToken cancellationToken = default);
 }

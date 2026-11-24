@@ -11,6 +11,17 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
 {
     private const int PaginaTamanho = 200;
 
+    private sealed record DadosAgendamento(
+        IReadOnlyList<JobAgendadoModel> Jobs,
+        IReadOnlyList<JobHeader> JobHeaders,
+        IReadOnlyList<IJobDetail> JobDetails,
+        IReadOnlyList<TriggerHeader> TriggersRecorrentesHeaders,
+        IReadOnlyList<ITrigger> TriggersRecorrentes,
+        IReadOnlyList<TriggerHeader> TriggersManuaisHeaders,
+        IReadOnlyList<ITrigger> TriggersManuais,
+        IReadOnlyList<FireInstance> FireInstances,
+        IReadOnlyList<string> Erros);
+
     private readonly IScheduler _scheduler;
     private readonly IDbContextFactory<PaperFlowContext> _factory;
     private readonly ILogger<QuartzJobSchedulerService> _logger;
@@ -138,6 +149,136 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
         _logger.LogInformation(
             "Diagnóstico de agendamentos iniciado. Os dados refletem um snapshot sem garantia de consistência temporal; nenhuma alteração será realizada.");
 
+        var dados = await ColetarDadosAsync(cancellationToken);
+        var diagnostico = MontarDiagnostico(dados);
+
+        foreach (var divergencia in diagnostico.Divergencias)
+        {
+            _logger.LogWarning(
+                "Divergência de agendamento identificada. Categoria={Categoria}; IdJobAgendado={IdJobAgendado}; JobKey={JobKey}; TriggerKey={TriggerKey}; ExecucaoAtiva={ExecucaoAtiva}",
+                divergencia.Categoria,
+                divergencia.IdJobAgendado,
+                divergencia.JobKey,
+                divergencia.TriggerKey,
+                divergencia.ExecucaoAtiva);
+        }
+
+        _logger.LogInformation(
+            "Diagnóstico de agendamentos concluído. JobsBanco={JobsBanco}; JobDetailsPaperFlow={JobDetailsPaperFlow}; TriggersRecorrentes={TriggersRecorrentes}; TriggersManuais={TriggersManuais}; FireInstancesAtivas={FireInstancesAtivas}; Divergencias={Divergencias}; PorCategoria={PorCategoria}; ErrosConsultas={ErrosConsultas}; ClassificacaoRealizada={ClassificacaoRealizada}",
+            diagnostico.JobsBanco,
+            diagnostico.JobDetailsPaperFlow,
+            diagnostico.TriggersRecorrentes,
+            diagnostico.TriggersManuais,
+            diagnostico.FireInstancesAtivas,
+            diagnostico.Divergencias.Count,
+            string.Join(";", diagnostico.DivergenciasPorCategoria.Select(item => $"{item.Key}={item.Value}")),
+            string.Join(";", diagnostico.ErrosConsultas),
+            diagnostico.ErrosConsultas.Count == 0);
+
+        return diagnostico;
+    }
+
+    public async Task<JobSchedulerReparo> RepararAsync(CancellationToken cancellationToken = default)
+    {
+        _logger.LogInformation(
+            "Reparo Banco de Dados para Quartz iniciado. O banco é a fonte de verdade; nenhum registro será alterado.");
+
+        var dados = await ColetarDadosAsync(cancellationToken);
+        JobSchedulerReparo reparo;
+
+        if (dados.Erros.Count > 0)
+        {
+            var itensComFalha = dados.Jobs
+                .Select(job => new ItemReparoAgendamento(
+                    job.IdJobAgendado,
+                    "Falha",
+                    Array.Empty<string>(),
+                    Array.Empty<string>(),
+                    "Consulta incompleta; nenhuma mutação foi realizada."))
+                .ToList();
+
+            reparo = new JobSchedulerReparo
+            {
+                JobsAnalisados = dados.Jobs.Count,
+                FalhasPorItem = itensComFalha.Count,
+                Itens = itensComFalha,
+                ErrosConsultas = dados.Erros
+            };
+        }
+        else
+        {
+            var divergencias = MontarDiagnostico(dados).Divergencias;
+            var itens = new List<ItemReparoAgendamento>();
+            var pendentes = 0;
+            var falhas = 0;
+
+            foreach (var job in dados.Jobs.OrderBy(item => item.IdJobAgendado))
+            {
+                try
+                {
+                    var item = await RepararJobAsync(job, dados, divergencias, cancellationToken);
+                    itens.Add(item);
+
+                    if (item.Situacao == "PendenteExecucao")
+                    {
+                        pendentes++;
+                    }
+
+                    if (item.Situacao == "Falha")
+                    {
+                        falhas++;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    var campos = ExceptionLogging.ObterCampos(ex);
+                    _logger.LogError(
+                        "Falha no reparo do agendamento. IdJobAgendado={IdJobAgendado}; ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                        job.IdJobAgendado,
+                        campos.ExceptionType,
+                        campos.DatabaseExceptionType,
+                        campos.SqlState);
+                    itens.Add(new ItemReparoAgendamento(
+                        job.IdJobAgendado,
+                        "Falha",
+                        Array.Empty<string>(),
+                        Array.Empty<string>(),
+                        string.Empty));
+                    falhas++;
+                }
+            }
+
+            reparo = new JobSchedulerReparo
+            {
+                JobsAnalisados = dados.Jobs.Count,
+                JobsCriadosOuCorrigidos = itens.Count(item =>
+                    item.Operacoes.Any(operacao => operacao.StartsWith("Job", StringComparison.Ordinal))),
+                TriggersCriadasOuCorrigidas = itens.Count(item =>
+                    item.Operacoes.Any(operacao => operacao.StartsWith("Trigger", StringComparison.Ordinal))),
+                RecursosConsistentes = itens.Count(item => item.Situacao == "Consistente"),
+                ItensPendentesPorExecucao = pendentes,
+                FalhasPorItem = falhas,
+                Itens = itens,
+                ErrosConsultas = dados.Erros
+            };
+        }
+
+        _logger.LogInformation(
+            "Reparo Banco de Dados para Quartz concluído. JobsAnalisados={JobsAnalisados}; JobsCriadosOuCorrigidos={JobsCriadosOuCorrigidos}; TriggersCriadasOuCorrigidas={TriggersCriadasOuCorrigidas}; RecursosConsistentes={RecursosConsistentes}; ItensPendentesPorExecucao={ItensPendentesPorExecucao}; FalhasPorItem={FalhasPorItem}; ErrosConsultas={ErrosConsultas}; Sucesso={Sucesso}",
+            reparo.JobsAnalisados,
+            reparo.JobsCriadosOuCorrigidos,
+            reparo.TriggersCriadasOuCorrigidas,
+            reparo.RecursosConsistentes,
+            reparo.ItensPendentesPorExecucao,
+            reparo.FalhasPorItem,
+            string.Join(";", reparo.ErrosConsultas),
+            reparo.Sucesso);
+
+        return reparo;
+    }
+
+    private async Task<DadosAgendamento> ColetarDadosAsync(CancellationToken cancellationToken)
+    {
         var erros = new List<string>();
 
         var jobs = await ExecutarConsultaAsync(
@@ -180,57 +321,46 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
             () => ConsultarFireInstancesAtivasAsync(cancellationToken),
             erros);
 
-        var podeClassificar = erros.Count == 0;
+        return new DadosAgendamento(
+            jobs,
+            jobHeaders,
+            jobDetails,
+            triggersRecorrentesHeaders,
+            triggersRecorrentes,
+            triggersManuaisHeaders,
+            triggersManuais,
+            fireInstances,
+            erros);
+    }
+
+    private static JobSchedulerDiagnostico MontarDiagnostico(DadosAgendamento dados)
+    {
+        var podeClassificar = dados.Erros.Count == 0;
         var divergencias = podeClassificar
             ? ClassificarDivergencias(
-                jobs,
-                jobDetails,
-                triggersRecorrentesHeaders,
-                triggersRecorrentes,
-                triggersManuais,
-                fireInstances)
+                dados.Jobs,
+                dados.JobDetails,
+                dados.TriggersRecorrentesHeaders,
+                dados.TriggersRecorrentes,
+                dados.TriggersManuais,
+                dados.FireInstances)
             : new List<DivergenciaAgendamento>();
 
         var manuais = podeClassificar
-            ? ClassificarTriggersManuais(jobs, triggersManuais, fireInstances)
+            ? ClassificarTriggersManuais(dados.Jobs, dados.TriggersManuais, dados.FireInstances)
             : new List<TriggerManualDiagnostico>();
 
-        var diagnostico = new JobSchedulerDiagnostico
+        return new JobSchedulerDiagnostico
         {
-            JobsBanco = jobs.Count,
-            JobDetailsPaperFlow = jobHeaders.Count,
-            TriggersRecorrentes = triggersRecorrentesHeaders.Count,
-            TriggersManuais = triggersManuaisHeaders.Count,
-            FireInstancesAtivas = fireInstances.Count,
+            JobsBanco = dados.Jobs.Count,
+            JobDetailsPaperFlow = dados.JobHeaders.Count,
+            TriggersRecorrentes = dados.TriggersRecorrentesHeaders.Count,
+            TriggersManuais = dados.TriggersManuaisHeaders.Count,
+            FireInstancesAtivas = dados.FireInstances.Count,
             Divergencias = divergencias,
             TriggersManuaisDetalhes = manuais,
-            ErrosConsultas = erros
+            ErrosConsultas = dados.Erros
         };
-
-        foreach (var divergencia in diagnostico.Divergencias)
-        {
-            _logger.LogWarning(
-                "Divergência de agendamento identificada. Categoria={Categoria}; IdJobAgendado={IdJobAgendado}; JobKey={JobKey}; TriggerKey={TriggerKey}; ExecucaoAtiva={ExecucaoAtiva}",
-                divergencia.Categoria,
-                divergencia.IdJobAgendado,
-                divergencia.JobKey,
-                divergencia.TriggerKey,
-                divergencia.ExecucaoAtiva);
-        }
-
-        _logger.LogInformation(
-            "Diagnóstico de agendamentos concluído. JobsBanco={JobsBanco}; JobDetailsPaperFlow={JobDetailsPaperFlow}; TriggersRecorrentes={TriggersRecorrentes}; TriggersManuais={TriggersManuais}; FireInstancesAtivas={FireInstancesAtivas}; Divergencias={Divergencias}; PorCategoria={PorCategoria}; ErrosConsultas={ErrosConsultas}; ClassificacaoRealizada={ClassificacaoRealizada}",
-            diagnostico.JobsBanco,
-            diagnostico.JobDetailsPaperFlow,
-            diagnostico.TriggersRecorrentes,
-            diagnostico.TriggersManuais,
-            diagnostico.FireInstancesAtivas,
-            diagnostico.Divergencias.Count,
-            string.Join(";", diagnostico.DivergenciasPorCategoria.Select(item => $"{item.Key}={item.Value}")),
-            string.Join(";", diagnostico.ErrosConsultas),
-            podeClassificar);
-
-        return diagnostico;
     }
 
     private async Task<List<T>> ExecutarConsultaAsync<T>(
@@ -255,6 +385,146 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
             return new List<T>();
         }
     }
+
+    private async Task<ItemReparoAgendamento> RepararJobAsync(
+        JobAgendadoModel job,
+        DadosAgendamento dados,
+        IReadOnlyList<DivergenciaAgendamento> divergencias,
+        CancellationToken cancellationToken)
+    {
+        var jobKey = CriarJobKey(job.IdJobAgendado);
+        var triggerKey = CriarTriggerKey(job.IdJobAgendado);
+        var divergentes = divergencias
+            .Where(item => item.IdJobAgendado == job.IdJobAgendado &&
+                item.Categoria is "JobAusenteQuartz" or "TriggerRecorrenteAusente"
+                    or "ConfiguracaoDivergente" or "EstadoDivergente")
+            .Select(item => item.Categoria)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(item => item, StringComparer.Ordinal)
+            .ToArray();
+
+        var jobAtual = dados.JobDetails
+            .FirstOrDefault(item => item?.Key != null && item.Key.Equals(jobKey));
+        var triggerAtual = dados.TriggersRecorrentes
+            .FirstOrDefault(item => item?.Key != null && item.Key.Equals(triggerKey));
+        var possuiAlgumTrigger = triggerAtual != null ||
+            dados.TriggersManuais.Any(item => item?.JobKey != null && item.JobKey.Equals(jobKey));
+
+        var jobDivergente = jobAtual != null &&
+            ConfiguracaoJobDivergente(jobAtual, CriarJobDetail(job.IdJobAgendado));
+        var triggerDivergente = triggerAtual != null &&
+            TriggerDivergente(triggerAtual, job, jobKey, triggerKey);
+        var precisaJob = jobAtual == null || jobDivergente;
+        var precisaTrigger = (triggerAtual == null && job.Ativo) || triggerDivergente;
+        var precisaEstado = divergentes.Contains("EstadoDivergente");
+
+        if (!precisaJob && !precisaTrigger && !precisaEstado)
+        {
+            return new ItemReparoAgendamento(
+                job.IdJobAgendado,
+                "Consistente",
+                divergentes,
+                Array.Empty<string>(),
+                string.Empty);
+        }
+
+        if (!job.Ativo && jobAtual == null && !possuiAlgumTrigger && !triggerDivergente && !precisaEstado)
+        {
+            return new ItemReparoAgendamento(
+                job.IdJobAgendado,
+                "Consistente",
+                divergentes,
+                Array.Empty<string>(),
+                "Job inativo sem trigger: ausência aceita.");
+        }
+
+        if (TemExecucaoAtiva(dados.FireInstances, jobKey, triggerKey))
+        {
+            return Pendente(job.IdJobAgendado, divergentes);
+        }
+
+        var fireInstancesAtuais = await ConsultarFireInstancesAtivasAsync(cancellationToken);
+        if (TemExecucaoAtiva(fireInstancesAtuais, jobKey, triggerKey))
+        {
+            return Pendente(job.IdJobAgendado, divergentes);
+        }
+
+        var operacoes = new List<string>();
+
+        if (precisaJob && (job.Ativo || possuiAlgumTrigger))
+        {
+            await _scheduler.AddJob(
+                CriarJobDetail(job.IdJobAgendado),
+                new AddJobOptions
+                {
+                    Replace = jobAtual != null,
+                    StoreNonDurableWhileAwaitingScheduling = true
+                },
+                cancellationToken);
+            operacoes.Add(jobAtual == null ? "JobDetailCriado" : "JobDetailCorrigido");
+        }
+
+        if (precisaTrigger)
+        {
+            var novoTrigger = CriarTrigger(job, jobKey, triggerKey);
+            if (triggerAtual == null)
+            {
+                await _scheduler.ScheduleJob(
+                    novoTrigger,
+                    new ScheduleJobOptions { Paused = !job.Ativo },
+                    cancellationToken);
+                operacoes.Add("TriggerCriada");
+            }
+            else
+            {
+                await _scheduler.RescheduleJob(triggerKey, novoTrigger, cancellationToken);
+                operacoes.Add("TriggerCorrigida");
+            }
+        }
+
+        if (precisaEstado || operacoes.Any(item => item is "TriggerCriada" or "TriggerCorrigida"))
+        {
+            var estado = await _scheduler.GetTriggerState(triggerKey, cancellationToken);
+            if (job.Ativo && estado == TriggerState.Paused)
+            {
+                await _scheduler.ResumeTrigger(triggerKey, cancellationToken);
+                operacoes.Add("TriggerReativada");
+            }
+            else if (!job.Ativo && estado != TriggerState.Paused)
+            {
+                await _scheduler.PauseTrigger(triggerKey, cancellationToken);
+                operacoes.Add("TriggerPausada");
+            }
+        }
+
+        return new ItemReparoAgendamento(job.IdJobAgendado, "Corrigido", divergentes, operacoes, string.Empty);
+    }
+
+    private static bool TriggerDivergente(
+        ITrigger atual,
+        JobAgendadoModel job,
+        JobKey jobKey,
+        TriggerKey triggerKey)
+    {
+        try
+        {
+            return ConfiguracaoTriggerDivergente(atual, CriarTrigger(job, jobKey, triggerKey));
+        }
+        catch (Exception)
+        {
+            return true;
+        }
+    }
+
+    private static ItemReparoAgendamento Pendente(
+        int idJobAgendado,
+        IReadOnlyList<string> divergentes) =>
+        new(
+            idJobAgendado,
+            "PendenteExecucao",
+            divergentes,
+            Array.Empty<string>(),
+            "Execução ativa detectada; nenhuma mutação foi realizada.");
 
     private async Task<List<JobAgendadoModel>> ConsultarJobsBancoAsync(CancellationToken cancellationToken)
     {

@@ -444,6 +444,9 @@ public class JobAgendadoServiceTests : IAsyncLifetime
 
         public Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(new JobSchedulerDiagnostico());
+
+        public Task<JobSchedulerReparo> RepararAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new JobSchedulerReparo());
     }
 
     private sealed class FabricaPersistenciaFalha : IDbContextFactory<PaperFlowContext>
