@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using PaperFlow.Models;
+using PaperFlow.Observability;
 using PaperFlow.Services.Enums;
 using PaperFlow.Validators;
 
@@ -7,18 +9,25 @@ namespace PaperFlow.Services;
 
 public sealed class JobAgendadoService : IJobAgendadoService
 {
+    private const string MensagemFalhaSincronizacao =
+        "Os dados do job foram salvos, mas a sincronização do agendamento falhou. " +
+        "O agendamento pode não estar ativo até a próxima inicialização.";
+
     private readonly IDbContextFactory<PaperFlowContext> _factory;
     private readonly JobAgendadoValidator _validator;
     private readonly IJobSchedulerService _scheduler;
+    private readonly ILogger<JobAgendadoService> _logger;
 
     public JobAgendadoService(
         IDbContextFactory<PaperFlowContext> factory,
         JobAgendadoValidator validator,
-        IJobSchedulerService scheduler)
+        IJobSchedulerService scheduler,
+        ILogger<JobAgendadoService> logger)
     {
         _factory = factory;
         _validator = validator;
         _scheduler = scheduler;
+        _logger = logger;
     }
 
     public async Task<IReadOnlyList<JobAgendadoModel>> ListarAsync()
@@ -158,11 +167,12 @@ public sealed class JobAgendadoService : IJobAgendadoService
             return ServiceResult<JobAgendadoModel>.Fail("Não foi possível salvar o job agendado.");
         }
 
-        var mensagem = await SincronizarAsync(entidade, inclusao
-            ? "Job agendado criado com sucesso."
-            : "Job agendado alterado com sucesso.");
-
-        return ServiceResult<JobAgendadoModel>.Ok(entidade, mensagem);
+        var sincronizado = await SincronizarAsync(entidade, inclusao ? "Criacao" : "Alteracao");
+        return sincronizado
+            ? ServiceResult<JobAgendadoModel>.Ok(entidade, inclusao
+                ? "Job agendado criado com sucesso."
+                : "Job agendado alterado com sucesso.")
+            : ServiceResult<JobAgendadoModel>.Fail(MensagemFalhaSincronizacao);
     }
 
     public async Task<ServiceResult> ExcluirAsync(int id)
@@ -224,11 +234,12 @@ public sealed class JobAgendadoService : IJobAgendadoService
             return ServiceResult.Fail("Não foi possível alterar o status do job.");
         }
 
-        var mensagem = await SincronizarAsync(job, ativo
-            ? "Job ativado com sucesso."
-            : "Job desativado com sucesso.");
-
-        return ServiceResult.Ok(mensagem);
+        var sincronizado = await SincronizarAsync(job, ativo ? "Ativacao" : "Desativacao");
+        return sincronizado
+            ? ServiceResult.Ok(ativo
+                ? "Job ativado com sucesso."
+                : "Job desativado com sucesso.")
+            : ServiceResult.Fail(MensagemFalhaSincronizacao);
     }
 
     public async Task<JobPainelModel> ObterPainelAsync()
@@ -253,16 +264,24 @@ public sealed class JobAgendadoService : IJobAgendadoService
         };
     }
 
-    private async Task<string> SincronizarAsync(JobAgendadoModel job, string mensagem)
+    private async Task<bool> SincronizarAsync(JobAgendadoModel job, string operacao)
     {
         try
         {
             await _scheduler.SincronizarAsync(job);
-            return mensagem;
+            return true;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            return $"{mensagem} A sincronização do agendamento será repetida na próxima inicialização.";
+            var campos = ExceptionLogging.ObterCampos(ex);
+            _logger.LogError(
+                "Falha ao sincronizar agendamento do Quartz após persistência. Operacao={Operacao}; IdJobAgendado={IdJobAgendado}; ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                operacao,
+                job.IdJobAgendado,
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
+            return false;
         }
     }
 

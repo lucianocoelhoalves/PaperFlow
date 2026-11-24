@@ -13,11 +13,11 @@ public sealed class SqliteTestDatabase : IAsyncDisposable
         _connection = new SqliteConnection("Data Source=:memory:");
         _connection.Open();
 
-        var options = new DbContextOptionsBuilder<PaperFlowContext>()
+        Options = new DbContextOptionsBuilder<PaperFlowContext>()
             .UseSqlite(_connection)
             .Options;
 
-        Factory = new TestContextFactory(options);
+        Factory = new TestContextFactory(Options);
 
         using var context = Factory.CreateDbContext();
         var script = context.Database.GenerateCreateScript()
@@ -26,6 +26,8 @@ public sealed class SqliteTestDatabase : IAsyncDisposable
     }
 
     public IDbContextFactory<PaperFlowContext> Factory { get; }
+
+    public DbContextOptions<PaperFlowContext> Options { get; }
 
     public PaperFlowContext CreateContext() => Factory.CreateDbContext();
 
