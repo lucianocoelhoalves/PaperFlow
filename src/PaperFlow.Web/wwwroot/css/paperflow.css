@@ -289,6 +289,13 @@ a {
     gap: 0.5rem;
 }
 
+.pf-page-header__center {
+    display: flex;
+    align-self: center;
+    justify-content: center;
+    margin-inline: auto;
+}
+
 .pf-last-update {
     color: var(--pf-ink-muted);
     font-size: 0.82rem;
@@ -622,12 +629,18 @@ a {
 }
 
 .pf-grid .rz-cell-filter input {
+    height: 24px;
+    min-height: 24px;
+    max-height: 24px;
+    padding-block: 0;
+    padding-inline-start: 1.9rem;
+    line-height: 22px;
+    vertical-align: middle;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23076a34' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-4.3-4.3'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: left 0.55rem center;
     background-size: 0.95rem 0.95rem;
     font-size: 14px;
-    padding-inline-start: 1.9rem;
 }
 
 .pf-grid table tbody tr:nth-child(even) {
@@ -657,6 +670,16 @@ a {
 }
 
 .pf-grid .pf-badge {
+    font-size: 14px;
+}
+
+.pf-grid .rz-pager,
+.pf-grid .rz-pager .rz-pager-element,
+.pf-grid .rz-pager .rz-pager-page,
+.pf-grid .rz-pager .rz-pager-summary,
+.pf-grid .rz-pager .rz-pagesize-text,
+.pf-grid .rz-pager .rz-dropdown {
+    --rz-dropdown-item-font-size: 14px;
     font-size: 14px;
 }
 
@@ -831,6 +854,47 @@ a {
     font-size: 1.15rem;
 }
 
+.pf-pedido-totais {
+    display: flex;
+    align-items: stretch;
+    background: var(--pf-white);
+    border: 1px solid var(--pf-border);
+    border-left: 4px solid var(--pf-green-800);
+    border-radius: var(--pf-radius);
+    box-shadow: var(--pf-shadow-sm);
+}
+
+.pf-pedido-totais__item {
+    padding: 0.625rem 1.5rem;
+    text-align: center;
+}
+
+.pf-pedido-totais__item + .pf-pedido-totais__item {
+    border-left: 1px solid var(--pf-border);
+}
+
+.pf-pedido-totais__label {
+    display: block;
+    color: var(--pf-ink-muted);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.pf-pedido-totais__value {
+    display: block;
+    margin-top: 0.125rem;
+    color: var(--pf-ink);
+    font-size: 1.25rem;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.pf-pedido-totais__value--destaque {
+    color: var(--pf-green-800);
+}
+
 .pf-detail-list {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -923,6 +987,15 @@ a {
     .pf-totals {
         flex-direction: column;
         gap: 0.5rem;
+    }
+
+    .pf-pedido-totais {
+        flex-wrap: wrap;
+    }
+
+    .pf-pedido-totais__item {
+        flex: 1 1 130px;
+        padding-inline: 1rem;
     }
 
     .pf-topbar {

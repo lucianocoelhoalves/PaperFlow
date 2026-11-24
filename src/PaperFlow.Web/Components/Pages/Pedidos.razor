@@ -7,6 +7,18 @@
 @inject NavigationManager Navigation
 
 <PageHeader Modulo="Operação" Titulo="Pedidos" Subtitulo="@Subtitulo">
+    <ConteudoCentral>
+        <div class="pf-pedido-totais">
+            <div class="pf-pedido-totais__item">
+                <span class="pf-pedido-totais__label">Qtde Total</span>
+                <span class="pf-pedido-totais__value">@TotalQtde</span>
+            </div>
+            <div class="pf-pedido-totais__item">
+                <span class="pf-pedido-totais__label">Valor Total</span>
+                <span class="pf-pedido-totais__value pf-pedido-totais__value--destaque">@(TotalValor.ToString("C", Cultura))</span>
+            </div>
+        </div>
+    </ConteudoCentral>
     <Acoes>
         @if (ClienteId > 0)
         {
@@ -34,7 +46,8 @@ else
                         AllowColumnResize="true"
                         PageSize="@PaginacaoPadrao.TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
                         ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
-                        Filter="@(_ => PaginacaoPadrao.PrimeiraPagina(Grade))"
+                        Filter="@(_ => AoFiltrar())"
+                        FilterCleared="@(_ => AoFiltrar())"
                         FilterMode="FilterMode.Simple" Responsive="true">
             <Columns>
                 <RadzenDataGridColumn TItem="PedidoModel" Property="IdPedido" Title="Pedido" Width="90px"
@@ -130,6 +143,8 @@ else
     private readonly HashSet<int> ReaberturasEmAndamento = new();
     private bool Carregando = true;
     private bool Inicializado;
+    private int TotalQtde;
+    private double TotalValor;
 
     private string GradeKey => ClienteId > 0 ? $"cliente-{ClienteId}" : "todos";
 
@@ -163,8 +178,22 @@ else
         }
         finally
         {
+            CalcularTotais(Itens);
             Carregando = false;
         }
+    }
+
+    private void CalcularTotais(IEnumerable<PedidoModel> pedidos)
+    {
+        var lista = pedidos?.ToList() ?? new List<PedidoModel>();
+        TotalQtde = lista.Sum(pedido => pedido.Qtde);
+        TotalValor = lista.Sum(pedido => pedido.ValorTotal ?? 0);
+    }
+
+    private async Task AoFiltrar()
+    {
+        CalcularTotais(Grade?.View as IEnumerable<PedidoModel> ?? Itens);
+        await PaginacaoPadrao.PrimeiraPagina(Grade);
     }
 
     private bool EstaAberto(PedidoModel pedido) => !pedido.DataPedido.HasValue;
@@ -310,15 +339,8 @@ else
 
     private async Task Excluir(PedidoModel pedido)
     {
-        var confirmado = await Confirmacoes.ConfirmarAsync(
-            builder =>
-            {
-                builder.AddContent(0, "Deseja realmente excluir o ");
-                builder.OpenElement(1, "strong");
-                builder.AddContent(2, $"pedido #{pedido.IdPedido}");
-                builder.CloseElement();
-                builder.AddContent(3, "?");
-            });
+        var confirmado = await Confirmacoes.ConfirmarComDestaqueAsync(
+            "Deseja realmente excluir o ", $"pedido #{pedido.IdPedido}", "?");
 
         if (!confirmado)
         {

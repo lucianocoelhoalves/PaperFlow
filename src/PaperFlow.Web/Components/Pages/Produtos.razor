@@ -107,8 +107,8 @@ else
 
     private async Task Excluir(ProdutoModel produto)
     {
-        var confirmado = await Confirmacoes.ConfirmarAsync(
-            $"Deseja realmente excluir o produto \"{produto.Nome}\"?");
+        var confirmado = await Confirmacoes.ConfirmarComDestaqueAsync(
+            "Deseja realmente excluir o produto \"", produto.Nome, "\"?");
 
         if (!confirmado)
         {

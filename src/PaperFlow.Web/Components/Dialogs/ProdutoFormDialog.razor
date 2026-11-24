@@ -11,7 +11,7 @@
             <FieldError Erros="@Erros(nameof(Modelo.Nome))" />
         </div>
 
-        <div class="pf-field pf-required pf-col-6 @(TemErro(nameof(Modelo.IdCategoria)) ? "pf-field--invalid" : null)">
+        <div class="pf-field pf-required pf-col-12 @(TemErro(nameof(Modelo.IdCategoria)) ? "pf-field--invalid" : null)">
             <RadzenFormField Text="Categoria">
                 <RadzenDropDown TValue="int" Data="@Categorias"
                                 @bind-Value="Modelo.IdCategoria"

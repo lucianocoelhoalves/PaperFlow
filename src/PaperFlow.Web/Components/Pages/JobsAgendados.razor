@@ -271,8 +271,8 @@ else
 
     private async Task Excluir(JobAgendadoModel item)
     {
-        var confirmado = await Confirmacoes.ConfirmarAsync(
-            $"Deseja realmente excluir o job \"{item.Nome}\"?");
+        var confirmado = await Confirmacoes.ConfirmarComDestaqueAsync(
+            "Deseja realmente excluir o job \"", item.Nome, "\"?");
 
         if (!confirmado)
         {

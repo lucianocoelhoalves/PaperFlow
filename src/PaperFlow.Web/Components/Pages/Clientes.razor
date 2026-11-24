@@ -112,8 +112,8 @@ else
 
     private async Task Excluir(ClienteModel cliente)
     {
-        var confirmado = await Confirmacoes.ConfirmarAsync(
-            $"Deseja realmente excluir o cliente \"{cliente.Nome}\"?");
+        var confirmado = await Confirmacoes.ConfirmarComDestaqueAsync(
+            "Deseja realmente excluir o cliente \"", cliente.Nome, "\"?");
 
         if (!confirmado)
         {

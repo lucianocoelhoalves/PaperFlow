@@ -452,8 +452,8 @@ else
 
     private async Task ExcluirItem(ItemPedidoModel item)
     {
-        var confirmado = await Confirmacoes.ConfirmarAsync(
-            $"Deseja remover \"{item.Produto?.Nome}\" deste pedido?");
+        var confirmado = await Confirmacoes.ConfirmarComDestaqueAsync(
+            "Deseja remover \"", item.Produto?.Nome, "\" deste pedido?");
 
         if (!confirmado)
         {

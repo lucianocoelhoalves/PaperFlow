@@ -136,8 +136,8 @@ else
 
     private async Task Excluir(EnderecoModel endereco)
     {
-        var confirmado = await Confirmacoes.ConfirmarAsync(
-            $"Deseja realmente excluir o endereço \"{endereco.EnderecoCompleto}\"?");
+        var confirmado = await Confirmacoes.ConfirmarComDestaqueAsync(
+            "Deseja realmente excluir o endereço \"", endereco.EnderecoCompleto, "\"?");
 
         if (!confirmado)
         {
