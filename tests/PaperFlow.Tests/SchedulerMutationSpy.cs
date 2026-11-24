@@ -29,9 +29,16 @@ public class SchedulerMutationSpy : DispatchProxy
 
     private readonly ConcurrentDictionary<string, int> _chamadas = new();
     private IScheduler _destino = null!;
+    private int _mutacoesAtivas;
+    private int _maximoMutacoesConcorrentes;
+    private int _portaConsumida;
 
     public string? ChaveQueFalha { get; set; }
     public string? MetodoQueFalha { get; set; }
+    public IReadOnlyList<FireInstance>? FireInstancesParaConsulta { get; set; }
+    public ManualResetEventSlim? Porta { get; set; }
+    public TaskCompletionSource MutacaoIniciada { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public int MaximoMutacoesConcorrentes => Volatile.Read(ref _maximoMutacoesConcorrentes);
 
     public static IScheduler Criar(IScheduler destino, out SchedulerMutationSpy espiao)
     {
@@ -53,16 +60,56 @@ public class SchedulerMutationSpy : DispatchProxy
         }
 
         var nome = targetMethod.Name;
+
+        if (nome == nameof(IScheduler.QueryFireInstances) && FireInstancesParaConsulta != null)
+        {
+            var consulta = args?.OfType<FireInstanceQuery>().FirstOrDefault();
+            var itens = FireInstancesParaConsulta
+                .Where(item => consulta?.TriggerGroup?.IsMatch(item.TriggerKey) ?? true)
+                .Where(item => consulta == null || !consulta.State.HasValue || item.State == consulta.State.Value)
+                .Skip(consulta?.Skip ?? 0)
+                .Take(consulta?.Take ?? int.MaxValue)
+                .ToList();
+            return new ValueTask<PagedResult<FireInstance>>(
+                new PagedResult<FireInstance>(
+                    itens,
+                    false,
+                    consulta?.IncludeTotalCount == true ? itens.Count : null));
+        }
+
         if (MetodosComMutacao.Contains(nome))
         {
-            _chamadas.AddOrUpdate(nome, 1, (_, atual) => atual + 1);
+            var ativas = Interlocked.Increment(ref _mutacoesAtivas);
+            AtualizarMaximo(ativas);
 
-            if (DeveFalhar(nome, args))
+            try
             {
-                throw new InvalidOperationException("Falha secreta=123");
+                _chamadas.AddOrUpdate(nome, 1, (_, atual) => atual + 1);
+
+                if (Porta != null && Interlocked.Exchange(ref _portaConsumida, 1) == 0)
+                {
+                    MutacaoIniciada.TrySetResult();
+                    Porta.Wait();
+                }
+
+                if (DeveFalhar(nome, args))
+                {
+                    throw new InvalidOperationException("Falha secreta=123");
+                }
+
+                return InvokeDestino(targetMethod, args);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _mutacoesAtivas);
             }
         }
 
+        return InvokeDestino(targetMethod, args);
+    }
+
+    private object? InvokeDestino(MethodInfo targetMethod, object?[]? args)
+    {
         try
         {
             return targetMethod.Invoke(_destino, args ?? Array.Empty<object?>());
@@ -70,6 +117,21 @@ public class SchedulerMutationSpy : DispatchProxy
         catch (TargetInvocationException ex) when (ex.InnerException != null)
         {
             throw ex.InnerException;
+        }
+    }
+
+    private void AtualizarMaximo(int atual)
+    {
+        var maximo = Volatile.Read(ref _maximoMutacoesConcorrentes);
+        while (atual > maximo)
+        {
+            var observado = Interlocked.CompareExchange(ref _maximoMutacoesConcorrentes, atual, maximo);
+            if (observado == maximo)
+            {
+                return;
+            }
+
+            maximo = observado;
         }
     }
 

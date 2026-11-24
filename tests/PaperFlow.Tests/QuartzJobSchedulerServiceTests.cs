@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using PaperFlow.Models;
 using PaperFlow.Services;
 using PaperFlow.Services.Enums;
+using PaperFlow.Validators;
 using Quartz;
 
 namespace PaperFlow.Tests;
@@ -12,6 +13,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
 {
     private SqliteTestDatabase _database = null!;
     private IScheduler _scheduler = null!;
+    private JobSchedulerSerialization _serializacao = null!;
     private TestLogger<QuartzJobSchedulerService> _logger = null!;
     private QuartzJobSchedulerService _service = null!;
 
@@ -30,14 +32,16 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
             .UseProperties(properties)
             .BuildScheduler();
         await _scheduler.Standby();
+        _serializacao = new JobSchedulerSerialization();
         _logger = new TestLogger<QuartzJobSchedulerService>();
-        _service = new QuartzJobSchedulerService(_scheduler, _database.Factory, _logger);
+        _service = new QuartzJobSchedulerService(_scheduler, _database.Factory, _serializacao, _logger);
     }
 
     public async Task DisposeAsync()
     {
         await _scheduler.Shutdown(false);
         await _database.DisposeAsync();
+        _serializacao.Dispose();
     }
 
     private async Task<JobAgendadoModel> CriarJobAsync(
@@ -105,8 +109,29 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     private QuartzJobSchedulerService CriarServicoComEspiao(out SchedulerMutationSpy espiao)
     {
         var scheduler = SchedulerMutationSpy.Criar(_scheduler, out espiao);
-        return new QuartzJobSchedulerService(scheduler, _database.Factory, _logger);
+        return new QuartzJobSchedulerService(scheduler, _database.Factory, _serializacao, _logger);
     }
+
+    private static FireInstance CriarFireInstance(string id, TriggerKey triggerKey, JobKey jobKey) =>
+        new(
+            id,
+            triggerKey,
+            jobKey,
+            "instancia-teste",
+            FireInstanceState.Executing,
+            DateTimeOffset.UtcNow,
+            null,
+            triggerKey.Group);
+
+    private static ITrigger CriarTriggerOrfao(int id, JobKey jobKey) =>
+        TriggerBuilder.Create()
+            .WithIdentity(new TriggerKey(JobConstants.NomeJob(id), JobConstants.TriggerGroup))
+            .ForJob(jobKey)
+            .StartAt(DateTimeOffset.UtcNow.AddDays(1))
+            .WithSchedule(SimpleScheduleBuilder.Create()
+                .WithInterval(TimeSpan.FromDays(1))
+                .RepeatForever())
+            .Build();
 
     private static DivergenciaAgendamento Divergencia(
         JobSchedulerDiagnostico diagnostico,
@@ -489,44 +514,39 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     [Fact]
     public async Task DiagnosticarAsync_ComExecucaoAtiva_MarcaDivergenciaComExecucaoAtiva()
     {
-        JobBlocante.Reset();
-        await _scheduler.Start();
+        var job = await CriarJobAsync();
+        var jobKey = JobKeyFor(job.IdJobAgendado);
+        var triggerKey = TriggerKeyFor(job.IdJobAgendado);
 
-        try
-        {
-            var job = await CriarJobAsync();
-            var jobKey = JobKeyFor(job.IdJobAgendado);
-
-            await _scheduler.AddJob(
-                JobBuilder.Create<JobBlocante>()
-                    .WithIdentity(jobKey)
-                    .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
-                    .Build(),
-                new AddJobOptions { StoreNonDurableWhileAwaitingScheduling = true });
-
-            var trigger = TriggerBuilder.Create()
-                .WithIdentity(TriggerKeyFor(job.IdJobAgendado))
-                .ForJob(jobKey)
+        await _scheduler.AddJob(
+            JobBuilder.Create<JobBlocante>()
+                .WithIdentity(jobKey)
                 .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
-                .UsingJobData(JobConstants.OrigemKey, JobAgendadoOrigem.Agendado.ToString())
-                .StartNow()
-                .WithSchedule(SimpleScheduleBuilder.Create()
-                    .WithInterval(TimeSpan.FromMinutes(5))
-                    .RepeatForever())
-                .Build();
-            await _scheduler.ScheduleJob(trigger, new ScheduleJobOptions { Replace = true });
+                .Build(),
+            new AddJobOptions { StoreNonDurableWhileAwaitingScheduling = true });
 
-            await JobBlocante.Iniciado.WaitAsync(TimeSpan.FromSeconds(10));
+        var trigger = TriggerBuilder.Create()
+            .WithIdentity(triggerKey)
+            .ForJob(jobKey)
+            .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
+            .UsingJobData(JobConstants.OrigemKey, JobAgendadoOrigem.Agendado.ToString())
+            .StartNow()
+            .WithSchedule(SimpleScheduleBuilder.Create()
+                .WithInterval(TimeSpan.FromMinutes(5))
+                .RepeatForever())
+            .Build();
+        await _scheduler.ScheduleJob(trigger, new ScheduleJobOptions { Replace = true });
 
-            var diagnostico = await _service.DiagnosticarAsync();
-
-            Assert.Equal(1, diagnostico.FireInstancesAtivas);
-            Assert.Contains(diagnostico.Divergencias, item => item.ExecucaoAtiva);
-        }
-        finally
+        var servico = CriarServicoComEspiao(out var espiao);
+        espiao.FireInstancesParaConsulta = new[]
         {
-            JobBlocante.Liberar();
-        }
+            CriarFireInstance("fire-diagnostico", triggerKey, jobKey)
+        };
+
+        var diagnostico = await servico.DiagnosticarAsync();
+
+        Assert.Equal(1, diagnostico.FireInstancesAtivas);
+        Assert.Contains(diagnostico.Divergencias, item => item.ExecucaoAtiva);
     }
 
     [Fact]
@@ -556,6 +576,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
         var servico = new QuartzJobSchedulerService(
             _scheduler,
             new FabricaPersistenciaFalha(),
+            _serializacao,
             _logger);
 
         var diagnostico = await servico.DiagnosticarAsync();
@@ -737,47 +758,41 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     [Fact]
     public async Task RepararAsync_JobComExecucaoAtiva_RegistraPendenciaSemMutar()
     {
-        JobBlocante.Reset();
-        await _scheduler.Start();
+        var job = await CriarJobAsync();
+        var jobKey = JobKeyFor(job.IdJobAgendado);
+        var triggerKey = TriggerKeyFor(job.IdJobAgendado);
 
-        try
-        {
-            var job = await CriarJobAsync();
-            var jobKey = JobKeyFor(job.IdJobAgendado);
-
-            await _scheduler.AddJob(
-                JobBuilder.Create<JobBlocante>()
-                    .WithIdentity(jobKey)
-                    .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
-                    .Build(),
-                new AddJobOptions { StoreNonDurableWhileAwaitingScheduling = true });
-
-            var trigger = TriggerBuilder.Create()
-                .WithIdentity(TriggerKeyFor(job.IdJobAgendado))
-                .ForJob(jobKey)
+        await _scheduler.AddJob(
+            JobBuilder.Create<JobBlocante>()
+                .WithIdentity(jobKey)
                 .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
-                .UsingJobData(JobConstants.OrigemKey, JobAgendadoOrigem.Agendado.ToString())
-                .StartNow()
-                .WithSchedule(SimpleScheduleBuilder.Create()
-                    .WithInterval(TimeSpan.FromMinutes(5))
-                    .RepeatForever())
-                .Build();
-            await _scheduler.ScheduleJob(trigger, new ScheduleJobOptions { Replace = true });
+                .Build(),
+            new AddJobOptions { StoreNonDurableWhileAwaitingScheduling = true });
 
-            await JobBlocante.Iniciado.WaitAsync(TimeSpan.FromSeconds(10));
+        var trigger = TriggerBuilder.Create()
+            .WithIdentity(triggerKey)
+            .ForJob(jobKey)
+            .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
+            .UsingJobData(JobConstants.OrigemKey, JobAgendadoOrigem.Agendado.ToString())
+            .StartNow()
+            .WithSchedule(SimpleScheduleBuilder.Create()
+                .WithInterval(TimeSpan.FromMinutes(5))
+                .RepeatForever())
+            .Build();
+        await _scheduler.ScheduleJob(trigger, new ScheduleJobOptions { Replace = true });
 
-            var servico = CriarServicoComEspiao(out var espiao);
-            var reparo = await servico.RepararAsync();
-
-            Assert.Equal(1, reparo.ItensPendentesPorExecucao);
-            Assert.False(reparo.Sucesso);
-            Assert.Equal("PendenteExecucao", Item(reparo, job.IdJobAgendado).Situacao);
-            Assert.Equal(0, espiao.Total);
-        }
-        finally
+        var servico = CriarServicoComEspiao(out var espiao);
+        espiao.FireInstancesParaConsulta = new[]
         {
-            JobBlocante.Liberar();
-        }
+            CriarFireInstance("fire-reparo", triggerKey, jobKey)
+        };
+
+        var reparo = await servico.RepararAsync();
+
+        Assert.Equal(1, reparo.ItensPendentesPorExecucao);
+        Assert.False(reparo.Sucesso);
+        Assert.Equal("PendenteExecucao", Item(reparo, job.IdJobAgendado).Situacao);
+        Assert.Equal(0, espiao.Total);
     }
 
     [Fact]
@@ -804,11 +819,13 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
             JobAgendadoOrigem.Manual.ToString(),
             manualDepois.JobDataMap.GetString(JobConstants.OrigemKey));
         Assert.Equal(0, espiao.Total);
+        Assert.Empty(reparo.ItensLimpeza);
+        Assert.Equal(0, reparo.RecursosOrfaosPendentesDePreservacao);
         Assert.True(reparo.Sucesso);
     }
 
     [Fact]
-    public async Task RepararAsync_JobOrfao_PreservadoNoQuartz()
+    public async Task RepararAsync_JobOrfao_RemoveJobDetailETrigger()
     {
         var job = await CriarJobAsync();
         await _service.SincronizarAsync(job);
@@ -819,39 +836,260 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
         var servico = CriarServicoComEspiao(out var espiao);
         var reparo = await servico.RepararAsync();
 
-        Assert.NotNull(await _scheduler.GetJobDetail(jobKey));
-        Assert.NotNull(await _scheduler.GetTrigger(triggerKey));
+        Assert.Null(await _scheduler.GetJobDetail(jobKey));
+        Assert.Null(await _scheduler.GetTrigger(triggerKey));
         Assert.Equal(0, reparo.JobsAnalisados);
-        Assert.Equal(0, espiao.Total);
+        Assert.Equal(1, espiao.Quantidade("UnscheduleJob"));
+        Assert.Equal(1, espiao.Quantidade("DeleteJob"));
+        Assert.Equal(2, reparo.RecursosOrfaosIdentificados);
+        Assert.Equal(2, reparo.RecursosRemovidos);
+        Assert.True(reparo.Sucesso);
+        Assert.Contains(reparo.ItensLimpeza, item =>
+            item.Tipo == "TriggerRecorrenteOrfao" &&
+            item.Chave == triggerKey.ToString() &&
+            item.Situacao == "Removido" &&
+            item.Operacoes.Contains("TriggerRemovida"));
+        Assert.Contains(reparo.ItensLimpeza, item =>
+            item.Tipo == "JobDetailOrfao" &&
+            item.Chave == jobKey.ToString() &&
+            item.Situacao == "Removido" &&
+            item.Operacoes.Contains("JobRemovido"));
     }
 
     [Fact]
-    public async Task RepararAsync_TriggerOrfao_PreservadaNoQuartz()
+    public async Task RepararAsync_TriggerOrfao_RemoveSemAlterarJobDoBanco()
     {
         var job = await CriarJobAsync();
         await _service.SincronizarAsync(job);
-        var orfaoKey = new TriggerKey(JobConstants.NomeJob(999999), JobConstants.TriggerGroup);
-        var orfao = TriggerBuilder.Create()
-            .WithIdentity(orfaoKey)
-            .ForJob(JobKeyFor(job.IdJobAgendado))
-            .StartAt(DateTimeOffset.UtcNow.AddDays(1))
-            .WithSchedule(SimpleScheduleBuilder.Create()
-                .WithInterval(TimeSpan.FromDays(1))
-                .RepeatForever())
-            .Build();
+        var triggerKeyValida = TriggerKeyFor(job.IdJobAgendado);
+        var validaAntes = await _scheduler.GetTrigger(triggerKeyValida);
+        Assert.NotNull(validaAntes);
+
+        var orfao = CriarTriggerOrfao(999999, JobKeyFor(job.IdJobAgendado));
         await _scheduler.ScheduleJob(orfao, new ScheduleJobOptions());
-        var orfaoAntes = await _scheduler.GetTrigger(orfaoKey);
-        Assert.NotNull(orfaoAntes);
-        var proximoAntes = orfaoAntes.NextFireTimeUtc;
+        Assert.NotNull(await _scheduler.GetTrigger(orfao.Key));
 
         var servico = CriarServicoComEspiao(out var espiao);
         var reparo = await servico.RepararAsync();
 
-        var orfaoDepois = await _scheduler.GetTrigger(orfaoKey);
-        Assert.NotNull(orfaoDepois);
-        Assert.Equal(proximoAntes, orfaoDepois.NextFireTimeUtc);
-        Assert.Equal(0, espiao.Total);
+        Assert.Null(await _scheduler.GetTrigger(orfao.Key));
+        Assert.NotNull(await _scheduler.GetJobDetail(JobKeyFor(job.IdJobAgendado)));
+        var validaDepois = await _scheduler.GetTrigger(triggerKeyValida);
+        Assert.NotNull(validaDepois);
+        Assert.Equal(validaAntes.NextFireTimeUtc, validaDepois.NextFireTimeUtc);
+        Assert.Equal(1, espiao.Quantidade("UnscheduleJob"));
+        Assert.Equal(0, espiao.Quantidade("DeleteJob"));
+        Assert.Equal(1, espiao.Total);
+        Assert.Equal(1, reparo.RecursosOrfaosIdentificados);
+        Assert.Equal(1, reparo.RecursosRemovidos);
         Assert.True(reparo.Sucesso);
+        Assert.Contains(reparo.ItensLimpeza, item =>
+            item.Tipo == "TriggerRecorrenteOrfao" &&
+            item.Chave == orfao.Key.ToString() &&
+            item.Situacao == "Removido" &&
+            item.Operacoes.Contains("TriggerRemovida"));
+    }
+
+    [Fact]
+    public async Task RepararAsync_TriggerManualOrfao_RemoveSemAlterarManualValida()
+    {
+        var jobValido = await CriarJobAsync();
+        await _service.SincronizarAsync(jobValido);
+        await _service.DispararAgoraAsync(jobValido.IdJobAgendado);
+        var manualValidaKey = (await _scheduler.GetTriggersOfJob(JobKeyFor(jobValido.IdJobAgendado)))
+            .Single(item => item.Key.Group == JobConstants.ManualTriggerGroup)
+            .Key;
+        var manualValidaAntes = await _scheduler.GetTrigger(manualValidaKey);
+        Assert.NotNull(manualValidaAntes);
+
+        var jobExcluido = await CriarJobAsync();
+        await _service.DispararAgoraAsync(jobExcluido.IdJobAgendado);
+        var manualOrfaoKey = (await _scheduler.GetTriggersOfJob(JobKeyFor(jobExcluido.IdJobAgendado)))
+            .Single(item => item.Key.Group == JobConstants.ManualTriggerGroup)
+            .Key;
+        await ExcluirJobAsync(jobExcluido.IdJobAgendado);
+
+        var servico = CriarServicoComEspiao(out var espiao);
+        var reparo = await servico.RepararAsync();
+
+        var manualValidaDepois = await _scheduler.GetTrigger(manualValidaKey);
+        Assert.NotNull(manualValidaDepois);
+        Assert.Equal(manualValidaAntes.NextFireTimeUtc, manualValidaDepois.NextFireTimeUtc);
+        Assert.Null(await _scheduler.GetTrigger(manualOrfaoKey));
+        Assert.Null(await _scheduler.GetJobDetail(JobKeyFor(jobExcluido.IdJobAgendado)));
+        Assert.Equal(1, espiao.Quantidade("UnscheduleJob"));
+        Assert.Equal(1, espiao.Quantidade("DeleteJob"));
+        Assert.Equal(2, reparo.RecursosOrfaosIdentificados);
+        Assert.Equal(2, reparo.RecursosRemovidos);
+        Assert.Contains(reparo.ItensLimpeza, item =>
+            item.Tipo == "TriggerManualOrfao" &&
+            item.Chave == manualOrfaoKey.ToString() &&
+            item.Situacao == "Removido");
+        Assert.Contains(reparo.ItensLimpeza, item =>
+            item.Tipo == "JobDetailOrfao" &&
+            item.Situacao == "Removido");
+    }
+
+    [Fact]
+    public async Task RepararAsync_RecursoOrfaoComExecucaoAtiva_RegistraPendenciaSemRemover()
+    {
+        var job = await CriarJobAsync();
+        await _service.SincronizarAsync(job);
+        var jobKey = JobKeyFor(job.IdJobAgendado);
+        var triggerKey = TriggerKeyFor(job.IdJobAgendado);
+        await ExcluirJobAsync(job.IdJobAgendado);
+
+        var servico = CriarServicoComEspiao(out var espiao);
+        espiao.FireInstancesParaConsulta = new[]
+        {
+            CriarFireInstance("fire-ativa", triggerKey, jobKey)
+        };
+
+        var reparo = await servico.RepararAsync();
+
+        Assert.NotNull(await _scheduler.GetJobDetail(jobKey));
+        Assert.NotNull(await _scheduler.GetTrigger(triggerKey));
+        Assert.Equal(0, espiao.Total);
+        Assert.Equal(2, reparo.RecursosOrfaosIdentificados);
+        Assert.Equal(0, reparo.RecursosRemovidos);
+        Assert.Equal(2, reparo.RecursosOrfaosPendentesPorExecucao);
+        Assert.False(reparo.Sucesso);
+        Assert.All(reparo.ItensLimpeza, item =>
+        {
+            Assert.Equal("PendenteExecucao", item.Situacao);
+            Assert.True(item.ExecucaoAtiva);
+        });
+    }
+
+    [Fact]
+    public async Task RepararAsync_FalhaNaRemocao_RegistraFalhaEContinua()
+    {
+        var job = await CriarJobAsync();
+        await _service.SincronizarAsync(job);
+        var orfaoA = CriarTriggerOrfao(999997, JobKeyFor(job.IdJobAgendado));
+        var orfaoB = CriarTriggerOrfao(999998, JobKeyFor(job.IdJobAgendado));
+        await _scheduler.ScheduleJob(orfaoA, new ScheduleJobOptions());
+        await _scheduler.ScheduleJob(orfaoB, new ScheduleJobOptions());
+
+        var servico = CriarServicoComEspiao(out var espiao);
+        espiao.MetodoQueFalha = "UnscheduleJob";
+        espiao.ChaveQueFalha = orfaoA.Key.ToString();
+
+        var reparo = await servico.RepararAsync();
+
+        Assert.NotNull(await _scheduler.GetTrigger(orfaoA.Key));
+        Assert.Null(await _scheduler.GetTrigger(orfaoB.Key));
+        Assert.Equal(1, reparo.FalhasNaLimpeza);
+        Assert.Equal(1, reparo.RecursosRemovidos);
+        Assert.False(reparo.Sucesso);
+        Assert.Contains(reparo.ItensLimpeza, item =>
+            item.Chave == orfaoA.Key.ToString() &&
+            item.Situacao == "Falha");
+        Assert.Contains(reparo.ItensLimpeza, item =>
+            item.Chave == orfaoB.Key.ToString() &&
+            item.Situacao == "Removido");
+        Assert.Contains(
+            _logger.Entries,
+            entry => entry.Level == LogLevel.Error &&
+                Equals(entry.Values["Tipo"], "TriggerRecorrenteOrfao"));
+        Assert.DoesNotContain("segredo", _logger.Entries.Select(entry => entry.Message));
+        Assert.DoesNotContain(
+            "segredo",
+            _logger.Entries.SelectMany(entry => entry.Values.Values).OfType<string>());
+    }
+
+    [Fact]
+    public async Task RepararAsync_TriggerOrfaoComIdDoBanco_RemoveERecriaTriggerCorreta()
+    {
+        var job = await CriarJobAsync();
+        await _service.SincronizarAsync(job);
+        var jobKey = JobKeyFor(job.IdJobAgendado);
+        var triggerKey = TriggerKeyFor(job.IdJobAgendado);
+        var jobOrfaoKey = JobKeyFor(999999);
+
+        await _scheduler.UnscheduleJob(triggerKey);
+        await _scheduler.AddJob(
+            JobBuilder.Create<MovimentoPedidosJob>()
+                .WithIdentity(jobOrfaoKey)
+                .UsingJobData(JobConstants.IdJobAgendadoKey, 999999)
+                .Build(),
+            new AddJobOptions { StoreNonDurableWhileAwaitingScheduling = true });
+        var triggerErrada = TriggerBuilder.Create()
+            .WithIdentity(triggerKey)
+            .ForJob(jobOrfaoKey)
+            .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
+            .UsingJobData(JobConstants.OrigemKey, JobAgendadoOrigem.Agendado.ToString())
+            .StartAt(DateTimeOffset.UtcNow.AddDays(1))
+            .WithSchedule(SimpleScheduleBuilder.Create()
+                .WithInterval(TimeSpan.FromMinutes(15))
+                .RepeatForever())
+            .Build();
+        await _scheduler.ScheduleJob(triggerErrada, new ScheduleJobOptions());
+
+        var servico = CriarServicoComEspiao(out var espiao);
+        var reparo = await servico.RepararAsync();
+
+        var triggerDepois = await _scheduler.GetTrigger(triggerKey);
+        Assert.NotNull(triggerDepois);
+        Assert.Equal(jobKey, triggerDepois.JobKey);
+        Assert.Null(await _scheduler.GetJobDetail(jobOrfaoKey));
+        Assert.Equal(1, espiao.Quantidade("UnscheduleJob"));
+        Assert.Equal(1, espiao.Quantidade("DeleteJob"));
+        Assert.Equal(1, espiao.Quantidade("ScheduleJob"));
+        Assert.Contains(reparo.ItensLimpeza, item =>
+            item.Tipo == "TriggerRecorrenteOrfao" &&
+            item.Situacao == "Removido");
+        Assert.Contains(Item(reparo, job.IdJobAgendado).Operacoes, operacao => operacao == "TriggerCriada");
+    }
+
+    [Fact]
+    public async Task RepararAsync_JobOrfaoComTriggerDeOutroGrupo_PreservaJobETrigger()
+    {
+        var job = await CriarJobAsync();
+        await _service.SincronizarAsync(job);
+        var jobKey = JobKeyFor(job.IdJobAgendado);
+        var triggerOrfaoKey = TriggerKeyFor(job.IdJobAgendado);
+        var externoKey = new TriggerKey("externo-orfao", "outro-grupo");
+
+        var externo = TriggerBuilder.Create()
+            .WithIdentity(externoKey)
+            .ForJob(jobKey)
+            .StartAt(DateTimeOffset.UtcNow.AddDays(2))
+            .WithSchedule(SimpleScheduleBuilder.Create()
+                .WithInterval(TimeSpan.FromDays(1))
+                .RepeatForever())
+            .Build();
+        await _scheduler.ScheduleJob(externo, new ScheduleJobOptions());
+        var externoAntes = await _scheduler.GetTrigger(externoKey);
+        Assert.NotNull(externoAntes);
+        var proximoAntes = externoAntes.NextFireTimeUtc;
+
+        await ExcluirJobAsync(job.IdJobAgendado);
+
+        var servico = CriarServicoComEspiao(out var espiao);
+        var reparo = await servico.RepararAsync();
+
+        Assert.Null(await _scheduler.GetTrigger(triggerOrfaoKey));
+        Assert.NotNull(await _scheduler.GetJobDetail(jobKey));
+        var externoDepois = await _scheduler.GetTrigger(externoKey);
+        Assert.NotNull(externoDepois);
+        Assert.Equal(proximoAntes, externoDepois.NextFireTimeUtc);
+        Assert.Equal("outro-grupo", externoDepois.Key.Group);
+        Assert.Equal(1, espiao.Quantidade("UnscheduleJob"));
+        Assert.Equal(0, espiao.Quantidade("DeleteJob"));
+        Assert.Equal(2, reparo.RecursosOrfaosIdentificados);
+        Assert.Equal(1, reparo.RecursosRemovidos);
+        Assert.Equal(1, reparo.RecursosOrfaosPendentesDePreservacao);
+        Assert.False(reparo.Sucesso);
+        Assert.Contains(reparo.ItensLimpeza, item =>
+            item.Tipo == "TriggerRecorrenteOrfao" &&
+            item.Chave == triggerOrfaoKey.ToString() &&
+            item.Situacao == "Removido");
+        Assert.Contains(reparo.ItensLimpeza, item =>
+            item.Tipo == "JobDetailOrfao" &&
+            item.Chave == jobKey.ToString() &&
+            item.Situacao == "PendentePreservacao" &&
+            item.Motivo.Contains(externoKey.ToString(), StringComparison.Ordinal));
     }
 
     [Fact]
@@ -947,13 +1185,17 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
         var servico = new QuartzJobSchedulerService(
             _scheduler,
             new FabricaPersistenciaFalha(),
+            _serializacao,
             _logger);
 
         var reparo = await servico.RepararAsync();
 
         Assert.Contains("Banco", reparo.ErrosConsultas);
         Assert.Empty(reparo.Itens);
+        Assert.Empty(reparo.ItensLimpeza);
         Assert.Equal(0, reparo.JobsAnalisados);
+        Assert.Equal(0, reparo.RecursosOrfaosIdentificados);
+        Assert.Equal(0, reparo.RecursosRemovidos);
         Assert.False(reparo.Sucesso);
         Assert.Contains(
             _logger.Entries,
@@ -963,6 +1205,346 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
         Assert.DoesNotContain(
             "segredo",
             _logger.Entries.SelectMany(entry => entry.Values.Values).OfType<string>());
+    }
+
+    [Fact]
+    public async Task SalvarAsync_QuandoReparoEmAndamento_DeveAguardar()
+    {
+        await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        var agendado = CriarServicoAgendado(servico);
+
+        await AssertSerializadasAsync(
+            () => servico.RepararAsync(),
+            async () => { await agendado.SalvarAsync(NovoJob(), true); },
+            espiao);
+    }
+
+    [Fact]
+    public async Task ExcluirAsync_QuandoReparoEmAndamento_DeveAguardar()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        var agendado = CriarServicoAgendado(servico);
+
+        await AssertSerializadasAsync(
+            () => servico.RepararAsync(),
+            async () => { await agendado.ExcluirAsync(job.IdJobAgendado); },
+            espiao);
+    }
+
+    [Fact]
+    public async Task AlternarAtivoAsync_QuandoReparoEmAndamento_DeveAguardar()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        var agendado = CriarServicoAgendado(servico);
+
+        await AssertSerializadasAsync(
+            () => servico.RepararAsync(),
+            async () => { await agendado.AlternarAtivoAsync(job.IdJobAgendado, false); },
+            espiao);
+    }
+
+    [Fact]
+    public async Task DispararAgoraAsync_QuandoReparoEmAndamento_DeveAguardar()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+
+        await AssertSerializadasAsync(
+            () => servico.RepararAsync(),
+            () => servico.DispararAgoraAsync(job.IdJobAgendado),
+            espiao);
+    }
+
+    [Fact]
+    public async Task SincronizarTodosAsync_QuandoReparoEmAndamento_DeveAguardar()
+    {
+        await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+
+        await AssertSerializadasAsync(
+            () => servico.RepararAsync(),
+            () => servico.SincronizarTodosAsync(),
+            espiao);
+    }
+
+    [Fact]
+    public async Task SalvarAsync_QuandoOutraEscritaEmAndamento_DeveSerializar()
+    {
+        var servico = CriarServicoComEspiao(out var espiao);
+        var agendado = CriarServicoAgendado(servico);
+
+        await AssertSerializadasAsync(
+            async () => { await agendado.SalvarAsync(NovoJob(), true); },
+            async () => { await agendado.SalvarAsync(NovoJob(), true); },
+            espiao);
+    }
+
+    [Fact]
+    public async Task AlternarAtivoAsync_QuandoExclusaoEmAndamento_DeveAguardar()
+    {
+        var jobExcluir = await CriarJobAsync();
+        var jobAlternar = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        var agendado = CriarServicoAgendado(servico);
+
+        await AssertSerializadasAsync(
+            async () => { await agendado.ExcluirAsync(jobExcluir.IdJobAgendado); },
+            async () => { await agendado.AlternarAtivoAsync(jobAlternar.IdJobAgendado, false); },
+            espiao);
+    }
+
+    [Fact]
+    public async Task SalvarAsync_QuandoEmAndamento_DeveBloquearRepararAsync()
+    {
+        var servico = CriarServicoComEspiao(out var espiao);
+        var agendado = CriarServicoAgendado(servico);
+
+        await AssertReparoAguardaOperacaoAsync(
+            async () => { await agendado.SalvarAsync(NovoJob(), true); },
+            () => servico.RepararAsync(),
+            espiao,
+            _logger);
+    }
+
+    [Fact]
+    public async Task ExcluirAsync_QuandoEmAndamento_DeveBloquearRepararAsync()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        var agendado = CriarServicoAgendado(servico);
+
+        await AssertReparoAguardaOperacaoAsync(
+            async () => { await agendado.ExcluirAsync(job.IdJobAgendado); },
+            () => servico.RepararAsync(),
+            espiao,
+            _logger);
+    }
+
+    [Fact]
+    public async Task AlternarAtivoAsync_QuandoEmAndamento_DeveBloquearRepararAsync()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        var agendado = CriarServicoAgendado(servico);
+
+        await AssertReparoAguardaOperacaoAsync(
+            async () => { await agendado.AlternarAtivoAsync(job.IdJobAgendado, false); },
+            () => servico.RepararAsync(),
+            espiao,
+            _logger);
+    }
+
+    [Fact]
+    public async Task DispararAgoraAsync_QuandoEmAndamento_DeveBloquearRepararAsync()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+
+        await AssertReparoAguardaOperacaoAsync(
+            () => servico.DispararAgoraAsync(job.IdJobAgendado),
+            () => servico.RepararAsync(),
+            espiao,
+            _logger);
+    }
+
+    [Fact]
+    public async Task SincronizarTodosAsync_QuandoEmAndamento_DeveBloquearRepararAsync()
+    {
+        await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+
+        await AssertReparoAguardaOperacaoAsync(
+            () => servico.SincronizarTodosAsync(),
+            () => servico.RepararAsync(),
+            espiao,
+            _logger);
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_QuandoReparoEmAndamento_DeveAguardar()
+    {
+        await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        using var porta = new ManualResetEventSlim(false);
+        espiao.Porta = porta;
+
+        Task<JobSchedulerReparo>? reparo = null;
+        Task<JobSchedulerDiagnostico>? diagnostico = null;
+
+        try
+        {
+            reparo = Task.Run(() => servico.RepararAsync());
+            await espiao.MutacaoIniciada.Task;
+
+            var diagnosticoInvocado = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            diagnostico = Task.Run(() =>
+            {
+                var tarefa = servico.DiagnosticarAsync();
+                diagnosticoInvocado.TrySetResult();
+                return tarefa;
+            });
+            await diagnosticoInvocado.Task;
+
+            Assert.DoesNotContain(
+                _logger.Entries,
+                entry => entry.Message.StartsWith("Diagnóstico de agendamentos iniciado.", StringComparison.Ordinal));
+
+            porta.Set();
+            var resultado = await diagnostico;
+            var reparoResultado = await reparo;
+
+            Assert.True(reparoResultado.Sucesso);
+            Assert.Empty(resultado.ErrosConsultas);
+            Assert.Contains(
+                _logger.Entries,
+                entry => entry.Message.StartsWith("Diagnóstico de agendamentos iniciado.", StringComparison.Ordinal));
+        }
+        finally
+        {
+            porta.Set();
+            var tarefas = new List<Task>();
+            if (reparo != null)
+            {
+                tarefas.Add(reparo);
+            }
+
+            if (diagnostico != null)
+            {
+                tarefas.Add(diagnostico);
+            }
+
+            await Task.WhenAll(tarefas);
+        }
+    }
+
+    [Fact]
+    public async Task EnterAsync_QuandoCancelado_DeveLiberarOperacaoSeguinte()
+    {
+        using var serializacao = new JobSchedulerSerialization();
+        using var cancellation = new CancellationTokenSource();
+        using var posse = await serializacao.EnterAsync();
+
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => serializacao.EnterAsync(cancellation.Token));
+
+        posse.Dispose();
+        posse.Dispose();
+        using var novaPosse = await serializacao.EnterAsync();
+    }
+
+    [Fact]
+    public async Task RepararAsync_QuandoOperacaoFalha_DeveLiberarGate()
+    {
+        await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        espiao.MetodoQueFalha = "ScheduleJob";
+
+        var reparo = await servico.RepararAsync();
+
+        Assert.True(reparo.FalhasPorItem > 0);
+        using var posse = await _serializacao.EnterAsync();
+    }
+
+    private static JobAgendadoModel NovoJob() => new()
+    {
+        Nome = $"Job {Guid.NewGuid():N}",
+        Email = "londripaper@example.com",
+        Frequencia = JobAgendadoFrequencia.Diaria,
+        HoraDiaria = new TimeSpan(9, 0, 0),
+        Ativo = true,
+        EnviarSemMovimentacao = true
+    };
+
+    private JobAgendadoService CriarServicoAgendado(IJobSchedulerService scheduler) =>
+        new(_database.Factory, new JobAgendadoValidator(), scheduler, _serializacao, new TestLogger<JobAgendadoService>());
+
+    private static async Task AssertReparoAguardaOperacaoAsync(
+        Func<Task> operacaoInicial,
+        Func<Task<JobSchedulerReparo>> reparo,
+        SchedulerMutationSpy espiao,
+        TestLogger<QuartzJobSchedulerService> logger)
+    {
+        using var porta = new ManualResetEventSlim(false);
+        espiao.Porta = porta;
+
+        Task? tarefaInicial = null;
+        Task<JobSchedulerReparo>? tarefaReparo = null;
+
+        try
+        {
+            tarefaInicial = Task.Run(operacaoInicial);
+            await espiao.MutacaoIniciada.Task;
+
+            var reparoInvocado = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tarefaReparo = Task.Run(() =>
+            {
+                var tarefa = reparo();
+                reparoInvocado.TrySetResult();
+                return tarefa;
+            });
+            await reparoInvocado.Task;
+
+            Assert.Equal(1, espiao.Total);
+            Assert.Equal(1, espiao.MaximoMutacoesConcorrentes);
+            Assert.DoesNotContain(
+                logger.Entries,
+                entry => entry.Message.StartsWith("Reconciliação de agendamentos iniciada.", StringComparison.Ordinal));
+
+            porta.Set();
+            var resultado = await tarefaReparo;
+            await tarefaInicial;
+
+            Assert.True(resultado.Sucesso);
+            Assert.Equal(1, espiao.MaximoMutacoesConcorrentes);
+            Assert.Contains(
+                logger.Entries,
+                entry => entry.Message.StartsWith("Reconciliação de agendamentos iniciada.", StringComparison.Ordinal));
+        }
+        finally
+        {
+            porta.Set();
+            var tarefas = new List<Task>();
+            if (tarefaInicial != null)
+            {
+                tarefas.Add(tarefaInicial);
+            }
+
+            if (tarefaReparo != null)
+            {
+                tarefas.Add(tarefaReparo);
+            }
+
+            await Task.WhenAll(tarefas);
+        }
+    }
+
+    private static async Task AssertSerializadasAsync(
+        Func<Task> primeira,
+        Func<Task> segunda,
+        SchedulerMutationSpy espiao)
+    {
+        using var porta = new ManualResetEventSlim(false);
+        espiao.Porta = porta;
+
+        var tarefaPrimeira = Task.Run(primeira);
+        await espiao.MutacaoIniciada.Task;
+
+        var segundaInvocada = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tarefaSegunda = Task.Run(() =>
+        {
+            var tarefa = segunda();
+            segundaInvocada.TrySetResult();
+            return tarefa;
+        });
+        await segundaInvocada.Task;
+
+        porta.Set();
+        await Task.WhenAll(tarefaPrimeira, tarefaSegunda);
+        Assert.Equal(1, espiao.MaximoMutacoesConcorrentes);
     }
 
     private sealed class JobBlocante : IJob

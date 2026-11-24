@@ -24,27 +24,40 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
 
     private readonly IScheduler _scheduler;
     private readonly IDbContextFactory<PaperFlowContext> _factory;
+    private readonly JobSchedulerSerialization _serializacao;
     private readonly ILogger<QuartzJobSchedulerService> _logger;
 
     public QuartzJobSchedulerService(
         IScheduler scheduler,
         IDbContextFactory<PaperFlowContext> factory,
+        JobSchedulerSerialization serializacao,
         ILogger<QuartzJobSchedulerService> logger)
     {
         _scheduler = scheduler;
         _factory = factory;
+        _serializacao = serializacao;
         _logger = logger;
     }
 
-    public async Task SincronizarTodosAsync()
+    public Task SincronizarTodosAsync() =>
+        ExecutarSerializadoAsync(CancellationToken.None, SincronizarTodosInternoAsync);
+
+    public Task SincronizarAsync(JobAgendadoModel job) => SincronizarInternoAsync(job);
+
+    public Task RemoverAsync(int idJobAgendado) => RemoverInternoAsync(idJobAgendado);
+
+    public Task DispararAgoraAsync(int idJobAgendado) =>
+        ExecutarSerializadoAsync(CancellationToken.None, token => DispararAgoraInternoAsync(idJobAgendado));
+
+    private async Task SincronizarTodosInternoAsync(CancellationToken cancellationToken)
     {
-        await using var context = await _factory.CreateDbContextAsync();
-        var jobs = await context.JobsAgendados.AsNoTracking().ToListAsync();
+        await using var context = await _factory.CreateDbContextAsync(cancellationToken);
+        var jobs = await context.JobsAgendados.AsNoTracking().ToListAsync(cancellationToken);
         var ids = jobs.Select(job => job.IdJobAgendado).ToHashSet();
 
         foreach (var job in jobs)
         {
-            await SincronizarAsync(job);
+            await SincronizarInternoAsync(job);
         }
 
         var trigges = await _scheduler.GetTriggerKeys(GroupMatcher<TriggerKey>.GroupEquals(JobConstants.TriggerGroup));
@@ -54,7 +67,7 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
         }
     }
 
-    public async Task SincronizarAsync(JobAgendadoModel job)
+    private async Task SincronizarInternoAsync(JobAgendadoModel job)
     {
         var triggerKey = CriarTriggerKey(job.IdJobAgendado);
         var trigger = CriarTrigger(job, CriarJobKey(job.IdJobAgendado), triggerKey);
@@ -71,14 +84,14 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
         }
     }
 
-    public async Task RemoverAsync(int idJobAgendado)
+    private async Task RemoverInternoAsync(int idJobAgendado)
     {
         var triggerKey = CriarTriggerKey(idJobAgendado);
         await _scheduler.UnscheduleJob(triggerKey);
         await _scheduler.DeleteJob(CriarJobKey(idJobAgendado));
     }
 
-    public async Task DispararAgoraAsync(int idJobAgendado)
+    private async Task DispararAgoraInternoAsync(int idJobAgendado)
     {
         await using var context = await _factory.CreateDbContextAsync();
         var job = await context.JobsAgendados.AsNoTracking()
@@ -107,6 +120,22 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
             .Build();
 
         await _scheduler.ScheduleJob(trigger, new ScheduleJobOptions());
+    }
+
+    private async Task ExecutarSerializadoAsync(
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task> operacao)
+    {
+        using var serializacao = await _serializacao.EnterAsync(cancellationToken);
+        await operacao(cancellationToken);
+    }
+
+    private async Task<T> ExecutarSerializadoAsync<T>(
+        CancellationToken cancellationToken,
+        Func<CancellationToken, Task<T>> operacao)
+    {
+        using var serializacao = await _serializacao.EnterAsync(cancellationToken);
+        return await operacao(cancellationToken);
     }
 
     public async Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids)
@@ -144,10 +173,13 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
         return resultado;
     }
 
-    public async Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default)
+    public Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default) =>
+        ExecutarSerializadoAsync(cancellationToken, DiagnosticarInternoAsync);
+
+    private async Task<JobSchedulerDiagnostico> DiagnosticarInternoAsync(CancellationToken cancellationToken)
     {
         _logger.LogInformation(
-            "Diagnóstico de agendamentos iniciado. Os dados refletem um snapshot sem garantia de consistência temporal; nenhuma alteração será realizada.");
+            "Diagnóstico de agendamentos iniciado. O snapshot é coerente em relação às operações de agendamento; nenhuma alteração será realizada.");
 
         var dados = await ColetarDadosAsync(cancellationToken);
         var diagnostico = MontarDiagnostico(dados);
@@ -178,17 +210,46 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
         return diagnostico;
     }
 
-    public async Task<JobSchedulerReparo> RepararAsync(CancellationToken cancellationToken = default)
+    public Task<JobSchedulerReparo> RepararAsync(CancellationToken cancellationToken = default) =>
+        ExecutarSerializadoAsync(cancellationToken, RepararInternoAsync);
+
+    private async Task<JobSchedulerReparo> RepararInternoAsync(CancellationToken cancellationToken)
     {
         _logger.LogInformation(
-            "Reparo Banco de Dados para Quartz iniciado. O banco é a fonte de verdade; nenhum registro será alterado.");
+            "Reconciliação de agendamentos iniciada. O banco é a fonte de verdade; nenhum registro do banco será alterado.");
 
         var dados = await ColetarDadosAsync(cancellationToken);
+        var jobsIniciais = dados.Jobs;
+        var erros = new List<string>(dados.Erros);
+        var itensLimpeza = new List<ItemLimpezaAgendamento>();
+
+        if (erros.Count == 0)
+        {
+            var divergenciasIniciais = MontarDiagnostico(dados).Divergencias;
+            var limpeza = await LimparOrfaosAsync(dados, divergenciasIniciais, cancellationToken);
+            itensLimpeza.AddRange(limpeza.Itens);
+            erros.AddRange(limpeza.Erros);
+
+            if (erros.Count == 0)
+            {
+                dados = await ColetarDadosAsync(cancellationToken);
+                erros.AddRange(dados.Erros);
+            }
+        }
+
+        erros = erros.Distinct(StringComparer.Ordinal).ToList();
+
+        var recursosOrfaosIdentificados = itensLimpeza.Count;
+        var recursosRemovidos = itensLimpeza.Count(item => item.Situacao == "Removido");
+        var recursosOrfaosPendentes = itensLimpeza.Count(item => item.Situacao == "PendenteExecucao");
+        var recursosOrfaosPendentesPreservacao = itensLimpeza.Count(item => item.Situacao == "PendentePreservacao");
+        var falhasNaLimpeza = itensLimpeza.Count(item => item.Situacao == "Falha");
+
         JobSchedulerReparo reparo;
 
-        if (dados.Erros.Count > 0)
+        if (erros.Count > 0)
         {
-            var itensComFalha = dados.Jobs
+            var itensComFalha = jobsIniciais
                 .Select(job => new ItemReparoAgendamento(
                     job.IdJobAgendado,
                     "Falha",
@@ -199,10 +260,16 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
 
             reparo = new JobSchedulerReparo
             {
-                JobsAnalisados = dados.Jobs.Count,
+                JobsAnalisados = jobsIniciais.Count,
                 FalhasPorItem = itensComFalha.Count,
                 Itens = itensComFalha,
-                ErrosConsultas = dados.Erros
+                RecursosOrfaosIdentificados = recursosOrfaosIdentificados,
+                RecursosRemovidos = recursosRemovidos,
+                RecursosOrfaosPendentesPorExecucao = recursosOrfaosPendentes,
+                RecursosOrfaosPendentesDePreservacao = recursosOrfaosPendentesPreservacao,
+                FalhasNaLimpeza = falhasNaLimpeza,
+                ItensLimpeza = itensLimpeza,
+                ErrosConsultas = erros
             };
         }
         else
@@ -259,23 +326,280 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService
                 ItensPendentesPorExecucao = pendentes,
                 FalhasPorItem = falhas,
                 Itens = itens,
-                ErrosConsultas = dados.Erros
+                RecursosOrfaosIdentificados = recursosOrfaosIdentificados,
+                RecursosRemovidos = recursosRemovidos,
+                RecursosOrfaosPendentesPorExecucao = recursosOrfaosPendentes,
+                RecursosOrfaosPendentesDePreservacao = recursosOrfaosPendentesPreservacao,
+                FalhasNaLimpeza = falhasNaLimpeza,
+                ItensLimpeza = itensLimpeza,
+                ErrosConsultas = erros
             };
         }
 
         _logger.LogInformation(
-            "Reparo Banco de Dados para Quartz concluído. JobsAnalisados={JobsAnalisados}; JobsCriadosOuCorrigidos={JobsCriadosOuCorrigidos}; TriggersCriadasOuCorrigidas={TriggersCriadasOuCorrigidas}; RecursosConsistentes={RecursosConsistentes}; ItensPendentesPorExecucao={ItensPendentesPorExecucao}; FalhasPorItem={FalhasPorItem}; ErrosConsultas={ErrosConsultas}; Sucesso={Sucesso}",
+            "Reconciliação de agendamentos concluída. JobsAnalisados={JobsAnalisados}; JobsCriadosOuCorrigidos={JobsCriadosOuCorrigidos}; TriggersCriadasOuCorrigidas={TriggersCriadasOuCorrigidas}; RecursosConsistentes={RecursosConsistentes}; ItensPendentesPorExecucao={ItensPendentesPorExecucao}; FalhasPorItem={FalhasPorItem}; RecursosOrfaosIdentificados={RecursosOrfaosIdentificados}; RecursosRemovidos={RecursosRemovidos}; RecursosOrfaosPendentesPorExecucao={RecursosOrfaosPendentesPorExecucao}; RecursosOrfaosPendentesDePreservacao={RecursosOrfaosPendentesDePreservacao}; FalhasNaLimpeza={FalhasNaLimpeza}; ErrosConsultas={ErrosConsultas}; Sucesso={Sucesso}",
             reparo.JobsAnalisados,
             reparo.JobsCriadosOuCorrigidos,
             reparo.TriggersCriadasOuCorrigidas,
             reparo.RecursosConsistentes,
             reparo.ItensPendentesPorExecucao,
             reparo.FalhasPorItem,
+            reparo.RecursosOrfaosIdentificados,
+            reparo.RecursosRemovidos,
+            reparo.RecursosOrfaosPendentesPorExecucao,
+            reparo.RecursosOrfaosPendentesDePreservacao,
+            reparo.FalhasNaLimpeza,
             string.Join(";", reparo.ErrosConsultas),
             reparo.Sucesso);
 
         return reparo;
     }
+
+    private async Task<(IReadOnlyList<ItemLimpezaAgendamento> Itens, IReadOnlyList<string> Erros)> LimparOrfaosAsync(
+        DadosAgendamento dados,
+        IReadOnlyList<DivergenciaAgendamento> divergencias,
+        CancellationToken cancellationToken)
+    {
+        var categoriasAlvo = new[] { "JobOrfao", "TriggerRecorrenteOrfao", "TriggerManualOrfao" };
+        var alvos = divergencias
+            .Where(item => categoriasAlvo.Contains(item.Categoria, StringComparer.Ordinal))
+            .ToList();
+
+        if (alvos.Count == 0)
+        {
+            return (Array.Empty<ItemLimpezaAgendamento>(), Array.Empty<string>());
+        }
+
+        var erros = new List<string>();
+        var fireInstances = await ExecutarConsultaAsync(
+            "Quartz.FireInstances.Limpeza",
+            () => ConsultarFireInstancesAtivasAsync(cancellationToken),
+            erros);
+        var itens = new List<ItemLimpezaAgendamento>();
+
+        if (erros.Count > 0)
+        {
+            foreach (var alvo in alvos)
+            {
+                itens.Add(new ItemLimpezaAgendamento(
+                    TipoLimpeza(alvo.Categoria),
+                    ChaveLimpeza(alvo),
+                    alvo.IdJobAgendado,
+                    "PendenteExecucao",
+                    Array.Empty<string>(),
+                    "Consulta de execuções ativas falhou; nenhuma remoção foi realizada.",
+                    false));
+            }
+
+            return (itens, erros);
+        }
+
+        var chavesJobs = alvos
+            .Where(item => item.Categoria == "JobOrfao")
+            .Select(item => item.JobKey)
+            .ToHashSet(StringComparer.Ordinal);
+        var chavesTriggersRecorrentes = alvos
+            .Where(item => item.Categoria == "TriggerRecorrenteOrfao")
+            .Select(item => item.TriggerKey)
+            .ToHashSet(StringComparer.Ordinal);
+        var chavesTriggersManuais = alvos
+            .Where(item => item.Categoria == "TriggerManualOrfao")
+            .Select(item => item.TriggerKey)
+            .ToHashSet(StringComparer.Ordinal);
+
+        foreach (var trigger in dados.TriggersRecorrentes
+                     .Where(item => item?.Key != null && chavesTriggersRecorrentes.Contains(item.Key.ToString()))
+                     .ToList())
+        {
+            var chave = trigger.Key.ToString();
+            itens.Add(await RemoverRecursoAsync(
+                "TriggerRecorrenteOrfao",
+                chave,
+                ObterIdTrigger(trigger),
+                null,
+                trigger.Key,
+                fireInstances,
+                async () =>
+                {
+                    await _scheduler.UnscheduleJob(trigger.Key);
+                    return "TriggerRemovida";
+                }));
+        }
+
+        foreach (var trigger in dados.TriggersManuais
+                     .Where(item => item?.Key != null && chavesTriggersManuais.Contains(item.Key.ToString()))
+                     .ToList())
+        {
+            var chave = trigger.Key.ToString();
+            itens.Add(await RemoverRecursoAsync(
+                "TriggerManualOrfao",
+                chave,
+                ObterIdTrigger(trigger),
+                null,
+                trigger.Key,
+                fireInstances,
+                async () =>
+                {
+                    await _scheduler.UnscheduleJob(trigger.Key);
+                    return "TriggerRemovida";
+                }));
+        }
+
+        foreach (var detail in dados.JobDetails
+                     .Where(item => item?.Key != null && chavesJobs.Contains(item.Key.ToString()))
+                     .ToList())
+        {
+            var chave = detail.Key.ToString();
+            var bloqueio = await VerificarTriggersAssociadasAsync(detail, chave, fireInstances, cancellationToken);
+            if (bloqueio != null)
+            {
+                itens.Add(bloqueio);
+                continue;
+            }
+
+            itens.Add(await RemoverRecursoAsync(
+                "JobDetailOrfao",
+                chave,
+                ObterIdPorNome(detail.Key.Name),
+                detail.Key,
+                null,
+                fireInstances,
+                async () =>
+                {
+                    await _scheduler.DeleteJob(detail.Key);
+                    return "JobRemovido";
+                }));
+        }
+
+        return (itens, Array.Empty<string>());
+    }
+
+    private async Task<ItemLimpezaAgendamento> RemoverRecursoAsync(
+        string tipo,
+        string chave,
+        int? idJobAgendado,
+        JobKey jobKey,
+        TriggerKey triggerKey,
+        IReadOnlyList<FireInstance> fireInstances,
+        Func<Task<string>> remover)
+    {
+        if (TemExecucaoAtiva(fireInstances, jobKey, triggerKey))
+        {
+            return new ItemLimpezaAgendamento(
+                tipo,
+                chave,
+                idJobAgendado,
+                "PendenteExecucao",
+                Array.Empty<string>(),
+                "Execução ativa detectada; nenhuma remoção foi realizada.",
+                true);
+        }
+
+        try
+        {
+            var operacao = await remover();
+            return new ItemLimpezaAgendamento(
+                tipo,
+                chave,
+                idJobAgendado,
+                "Removido",
+                new[] { operacao },
+                string.Empty,
+                false);
+        }
+        catch (Exception ex)
+        {
+            var campos = ExceptionLogging.ObterCampos(ex);
+            _logger.LogError(
+                "Falha na limpeza de recurso órfão. Tipo={Tipo}; Chave={Chave}; ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                tipo,
+                chave,
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
+            return new ItemLimpezaAgendamento(
+                tipo,
+                chave,
+                idJobAgendado,
+                "Falha",
+                Array.Empty<string>(),
+                string.Empty,
+                false);
+        }
+    }
+
+    private async Task<ItemLimpezaAgendamento> VerificarTriggersAssociadasAsync(
+        IJobDetail detail,
+        string chave,
+        IReadOnlyList<FireInstance> fireInstances,
+        CancellationToken cancellationToken)
+    {
+        if (TemExecucaoAtiva(fireInstances, detail.Key, null))
+        {
+            return new ItemLimpezaAgendamento(
+                "JobDetailOrfao",
+                chave,
+                ObterIdPorNome(detail.Key.Name),
+                "PendenteExecucao",
+                Array.Empty<string>(),
+                "Execução ativa detectada; nenhuma remoção foi realizada.",
+                true);
+        }
+
+        IReadOnlyList<ITrigger> associadas;
+        try
+        {
+            associadas = await _scheduler.GetTriggersOfJob(detail.Key, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            var campos = ExceptionLogging.ObterCampos(ex);
+            _logger.LogError(
+                "Falha na consulta de triggers associadas. JobKey={Chave}; ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                chave,
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
+            return new ItemLimpezaAgendamento(
+                "JobDetailOrfao",
+                chave,
+                ObterIdPorNome(detail.Key.Name),
+                "Falha",
+                Array.Empty<string>(),
+                string.Empty,
+                false);
+        }
+
+        if (associadas.Count == 0)
+        {
+            return null;
+        }
+
+        var chaves = associadas
+            .Where(item => item?.Key != null)
+            .Select(item => item.Key.ToString())
+            .OrderBy(item => item, StringComparer.Ordinal)
+            .ToArray();
+        return new ItemLimpezaAgendamento(
+            "JobDetailOrfao",
+            chave,
+            ObterIdPorNome(detail.Key.Name),
+            "PendentePreservacao",
+            Array.Empty<string>(),
+            $"Exclusão em cascata evitada; triggers associadas preservadas: {string.Join(";", chaves)}",
+            false);
+    }
+
+    private static string TipoLimpeza(string categoria) => categoria switch
+    {
+        "JobOrfao" => "JobDetailOrfao",
+        "TriggerRecorrenteOrfao" => "TriggerRecorrenteOrfao",
+        "TriggerManualOrfao" => "TriggerManualOrfao",
+        _ => categoria
+    };
+
+    private static string ChaveLimpeza(DivergenciaAgendamento alvo) =>
+        alvo.Categoria == "JobOrfao" ? alvo.JobKey : alvo.TriggerKey;
 
     private async Task<DadosAgendamento> ColetarDadosAsync(CancellationToken cancellationToken)
     {

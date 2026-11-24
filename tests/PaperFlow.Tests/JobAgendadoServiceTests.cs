@@ -15,6 +15,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
 
     private SqliteTestDatabase _database = null!;
     private SchedulerFalso _scheduler = null!;
+    private JobSchedulerSerialization _serializacao = null!;
     private TestLogger<JobAgendadoService> _logger = null!;
     private JobAgendadoService _service = null!;
 
@@ -22,12 +23,17 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     {
         _database = new SqliteTestDatabase();
         _scheduler = new SchedulerFalso();
+        _serializacao = new JobSchedulerSerialization();
         _logger = new TestLogger<JobAgendadoService>();
         _service = CriarServico(_database.Factory);
         return Task.CompletedTask;
     }
 
-    public Task DisposeAsync() => _database.DisposeAsync().AsTask();
+    public async Task DisposeAsync()
+    {
+        await _database.DisposeAsync();
+        _serializacao.Dispose();
+    }
 
     private static JobAgendadoModel NovoJob(string nome = "Movimentação diária") => new()
     {
@@ -40,7 +46,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     };
 
     private JobAgendadoService CriarServico(IDbContextFactory<PaperFlowContext> factory) =>
-        new(factory, new JobAgendadoValidator(), _scheduler, _logger);
+        new(factory, new JobAgendadoValidator(), _scheduler, _serializacao, _logger);
 
     private async Task<List<JobAgendadoModel>> ListarJobsAsync()
     {
@@ -409,11 +415,139 @@ public class JobAgendadoServiceTests : IAsyncLifetime
         Assert.Empty(_scheduler.Removidos);
     }
 
+    [Fact]
+    public async Task ExcluirAsync_DeveRemoverNoQuartzAntesDePersistirExclusao()
+    {
+        await _database.SeedAsync(NovoJob());
+        var job = Assert.Single(await ListarJobsAsync());
+        var ordem = new List<string>();
+        _scheduler.AoRemover = () =>
+        {
+            ordem.Add("Quartz");
+            return Task.CompletedTask;
+        };
+        var servico = new JobAgendadoService(
+            new FabricaPersistenciaEspiao(_database.Options, () => ordem.Add("Banco")),
+            new JobAgendadoValidator(),
+            _scheduler,
+            _serializacao,
+            new TestLogger<JobAgendadoService>());
+
+        var resultado = await servico.ExcluirAsync(job.IdJobAgendado);
+
+        Assert.True(resultado.Success);
+        Assert.Equal(new[] { "Quartz", "Banco" }, ordem);
+        Assert.Equal(new[] { job.IdJobAgendado }, _scheduler.Removidos);
+        Assert.Empty(await ListarJobsAsync());
+    }
+
+    [Fact]
+    public async Task ExcluirAsync_QuandoFalhaNoQuartz_NaoDevePersistirExclusao()
+    {
+        await _database.SeedAsync(NovoJob());
+        var job = Assert.Single(await ListarJobsAsync());
+        var persistencias = 0;
+        var servico = new JobAgendadoService(
+            new FabricaPersistenciaEspiao(_database.Options, () => persistencias++),
+            new JobAgendadoValidator(),
+            _scheduler,
+            _serializacao,
+            new TestLogger<JobAgendadoService>());
+        _scheduler.FalharRemocao = true;
+
+        var resultado = await servico.ExcluirAsync(job.IdJobAgendado);
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Não foi possível remover o agendamento do job.", resultado.Message);
+        Assert.Equal(1, _scheduler.TentativasRemocao);
+        Assert.Empty(_scheduler.Removidos);
+        Assert.Equal(0, persistencias);
+        Assert.Single(await ListarJobsAsync());
+    }
+
+    [Fact]
+    public async Task ExcluirAsync_QuandoPersistenciaFalhaAposQuartz_DeveRetornarFalhaEManterDivergenciaRecuperavel()
+    {
+        await _database.SeedAsync(NovoJob());
+        var job = Assert.Single(await ListarJobsAsync());
+        var servico = new JobAgendadoService(
+            new FabricaPersistenciaFalha(_database.Options),
+            new JobAgendadoValidator(),
+            _scheduler,
+            _serializacao,
+            new TestLogger<JobAgendadoService>());
+
+        var resultado = await servico.ExcluirAsync(job.IdJobAgendado);
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Não foi possível excluir o job agendado.", resultado.Message);
+        Assert.Equal(new[] { job.IdJobAgendado }, _scheduler.Removidos);
+        Assert.Equal(1, _scheduler.TentativasRemocao);
+        Assert.Single(await ListarJobsAsync());
+    }
+
+    [Fact]
+    public async Task ExcluirAsync_QuandoEntreQuartzEBanco_DeveImpedirRepararAsync()
+    {
+        await _database.SeedAsync(NovoJob());
+        var job = Assert.Single(await ListarJobsAsync());
+        var quartzRemovido = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var liberarExclusao = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scheduler.Serializacao = _serializacao;
+        _scheduler.AoRemover = async () =>
+        {
+            quartzRemovido.TrySetResult();
+            await liberarExclusao.Task;
+        };
+
+        Task<ServiceResult>? exclusao = null;
+        Task<JobSchedulerReparo>? reparo = null;
+
+        try
+        {
+            exclusao = Task.Run(() => _service.ExcluirAsync(job.IdJobAgendado));
+            await quartzRemovido.Task;
+
+            reparo = Task.Run(() => _scheduler.RepararAsync());
+            await _scheduler.ReparoIniciado.Task;
+
+            Assert.Equal(0, _scheduler.Reparos);
+            Assert.Equal(new[] { job.IdJobAgendado }, _scheduler.Removidos);
+            Assert.Single(await ListarJobsAsync());
+        }
+        finally
+        {
+            liberarExclusao.TrySetResult();
+            var tarefas = new List<Task>();
+            if (exclusao != null)
+            {
+                tarefas.Add(exclusao);
+            }
+
+            if (reparo != null)
+            {
+                tarefas.Add(reparo);
+            }
+
+            await Task.WhenAll(tarefas);
+        }
+
+        Assert.True((await exclusao!).Success);
+        Assert.Equal(1, _scheduler.Reparos);
+        Assert.Empty(await ListarJobsAsync());
+    }
+
     private sealed class SchedulerFalso : IJobSchedulerService
     {
         public List<JobAgendadoModel> Sincronizados { get; } = new();
         public List<int> Removidos { get; } = new();
+        public int TentativasRemocao { get; private set; }
+        public int Reparos { get; private set; }
         public bool FalharSincronizacao { get; set; }
+        public bool FalharRemocao { get; set; }
+        public JobSchedulerSerialization? Serializacao { get; set; }
+        public Func<Task>? AoRemover { get; set; }
+        public TaskCompletionSource ReparoIniciado { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Exception Excecao { get; set; } = new InvalidOperationException("Falha interna senha=123");
 
         public Task SincronizarTodosAsync() => Task.CompletedTask;
@@ -429,10 +563,19 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             return Task.CompletedTask;
         }
 
-        public Task RemoverAsync(int idJobAgendado)
+        public async Task RemoverAsync(int idJobAgendado)
         {
+            TentativasRemocao++;
+            if (FalharRemocao)
+            {
+                throw Excecao;
+            }
+
             Removidos.Add(idJobAgendado);
-            return Task.CompletedTask;
+            if (AoRemover != null)
+            {
+                await AoRemover();
+            }
         }
 
         public Task DispararAgoraAsync(int idJobAgendado) => Task.CompletedTask;
@@ -445,8 +588,49 @@ public class JobAgendadoServiceTests : IAsyncLifetime
         public Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(new JobSchedulerDiagnostico());
 
-        public Task<JobSchedulerReparo> RepararAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new JobSchedulerReparo());
+        public async Task<JobSchedulerReparo> RepararAsync(CancellationToken cancellationToken = default)
+        {
+            ReparoIniciado.TrySetResult();
+            if (Serializacao == null)
+            {
+                return new JobSchedulerReparo();
+            }
+
+            using var posse = await Serializacao.EnterAsync(cancellationToken);
+            Reparos++;
+            return new JobSchedulerReparo();
+        }
+    }
+
+    private sealed class FabricaPersistenciaEspiao : IDbContextFactory<PaperFlowContext>
+    {
+        private readonly DbContextOptions<PaperFlowContext> _options;
+        private readonly Action _aoSalvar;
+
+        public FabricaPersistenciaEspiao(DbContextOptions<PaperFlowContext> options, Action aoSalvar)
+        {
+            _options = options;
+            _aoSalvar = aoSalvar;
+        }
+
+        public PaperFlowContext CreateDbContext() => new ContextoPersistenciaEspiao(_options, _aoSalvar);
+
+        public Task<PaperFlowContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(CreateDbContext());
+    }
+
+    private sealed class ContextoPersistenciaEspiao : PaperFlowContext
+    {
+        private readonly Action _aoSalvar;
+
+        public ContextoPersistenciaEspiao(DbContextOptions<PaperFlowContext> options, Action aoSalvar)
+            : base(options) => _aoSalvar = aoSalvar;
+
+        public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            _aoSalvar();
+            return base.SaveChangesAsync(cancellationToken);
+        }
     }
 
     private sealed class FabricaPersistenciaFalha : IDbContextFactory<PaperFlowContext>

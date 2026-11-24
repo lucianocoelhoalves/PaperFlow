@@ -73,6 +73,7 @@ builder.Services.AddScoped<IConfirmService, ConfirmService>();
 builder.Services.AddScoped<IApiClient, ApiClient>();
 builder.Services.AddScoped<IViaCepService, ViaCepService>();
 
+builder.Services.AddSingleton<JobSchedulerSerialization>();
 builder.Services.AddScoped<IJobAgendadoService, JobAgendadoService>();
 builder.Services.AddScoped<IJobExecucaoService, JobExecucaoService>();
 builder.Services.AddScoped<IRelatorioMovimentoService, RelatorioMovimentoService>();

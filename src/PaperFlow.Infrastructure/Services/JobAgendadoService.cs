@@ -16,17 +16,20 @@ public sealed class JobAgendadoService : IJobAgendadoService
     private readonly IDbContextFactory<PaperFlowContext> _factory;
     private readonly JobAgendadoValidator _validator;
     private readonly IJobSchedulerService _scheduler;
+    private readonly JobSchedulerSerialization _serializacao;
     private readonly ILogger<JobAgendadoService> _logger;
 
     public JobAgendadoService(
         IDbContextFactory<PaperFlowContext> factory,
         JobAgendadoValidator validator,
         IJobSchedulerService scheduler,
+        JobSchedulerSerialization serializacao,
         ILogger<JobAgendadoService> logger)
     {
         _factory = factory;
         _validator = validator;
         _scheduler = scheduler;
+        _serializacao = serializacao;
         _logger = logger;
     }
 
@@ -101,6 +104,8 @@ public sealed class JobAgendadoService : IJobAgendadoService
 
     public async Task<ServiceResult<JobAgendadoModel>> SalvarAsync(JobAgendadoModel job, bool inclusao)
     {
+        using var serializacao = await _serializacao.EnterAsync();
+
         var erros = _validator.Validate(job, inclusao);
         if (erros.HasErrors)
         {
@@ -177,6 +182,8 @@ public sealed class JobAgendadoService : IJobAgendadoService
 
     public async Task<ServiceResult> ExcluirAsync(int id)
     {
+        using var serializacao = await _serializacao.EnterAsync();
+
         await using var context = await _factory.CreateDbContextAsync();
         var job = await context.JobsAgendados
             .Include(item => item.Execucoes)
@@ -215,6 +222,8 @@ public sealed class JobAgendadoService : IJobAgendadoService
 
     public async Task<ServiceResult> AlternarAtivoAsync(int id, bool ativo)
     {
+        using var serializacao = await _serializacao.EnterAsync();
+
         await using var context = await _factory.CreateDbContextAsync();
         var job = await context.JobsAgendados.FirstOrDefaultAsync(item => item.IdJobAgendado == id);
         if (job == null)
