@@ -10,6 +10,7 @@ using PaperFlow.Components;
 using PaperFlow.Exceptions;
 using PaperFlow.HealthChecks;
 using PaperFlow.Models;
+using PaperFlow.Observability;
 using PaperFlow.Services;
 using PaperFlow.Validators;
 using Quartz;
@@ -46,6 +47,7 @@ if (string.IsNullOrWhiteSpace(connectionString))
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.Services.AddRadzenComponents();
 builder.Services.AddHttpClient();
+builder.Services.AddPaperFlowOpenTelemetry(builder.Configuration, builder.Environment);
 builder.Services.AddControllers().AddJsonOptions(options =>
 {
     options.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
