@@ -441,6 +441,9 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             Task.FromResult<IReadOnlyDictionary<int, JobAgendamentoInfo>>(ids.ToDictionary(
                 id => id,
                 id => new JobAgendamentoInfo { IdJobAgendado = id, Estado = "Agendado", PossuiTrigger = true }));
+
+        public Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new JobSchedulerDiagnostico());
     }
 
     private sealed class FabricaPersistenciaFalha : IDbContextFactory<PaperFlowContext>

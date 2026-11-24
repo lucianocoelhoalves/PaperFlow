@@ -109,6 +109,9 @@ public class JobAgendadoStartupHostedServiceTests
 
         public Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids) =>
             Task.FromResult<IReadOnlyDictionary<int, JobAgendamentoInfo>>(new Dictionary<int, JobAgendamentoInfo>());
+
+        public Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(new JobSchedulerDiagnostico());
     }
 
     private sealed class ExecucoesFalso : IJobExecucaoService

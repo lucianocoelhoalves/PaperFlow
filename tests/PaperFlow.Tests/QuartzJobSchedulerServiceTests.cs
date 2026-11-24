@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using PaperFlow.Models;
 using PaperFlow.Services;
 using PaperFlow.Services.Enums;
@@ -11,6 +12,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
 {
     private SqliteTestDatabase _database = null!;
     private IScheduler _scheduler = null!;
+    private TestLogger<QuartzJobSchedulerService> _logger = null!;
     private QuartzJobSchedulerService _service = null!;
 
     public async Task InitializeAsync()
@@ -28,7 +30,8 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
             .UseProperties(properties)
             .BuildScheduler();
         await _scheduler.Standby();
-        _service = new QuartzJobSchedulerService(_scheduler, _database.Factory);
+        _logger = new TestLogger<QuartzJobSchedulerService>();
+        _service = new QuartzJobSchedulerService(_scheduler, _database.Factory, _logger);
     }
 
     public async Task DisposeAsync()
@@ -63,6 +66,46 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
 
     private static TriggerKey TriggerKeyFor(int idJobAgendado) =>
         new(JobConstants.NomeJob(idJobAgendado), JobConstants.TriggerGroup);
+
+    private async Task AtualizarJobAsync(int idJobAgendado, Action<JobAgendadoModel> alterar)
+    {
+        await using var context = _database.CreateContext();
+        var job = await context.JobsAgendados.SingleAsync(item => item.IdJobAgendado == idJobAgendado);
+        alterar(job);
+        await context.SaveChangesAsync();
+    }
+
+    private async Task ExcluirJobAsync(int idJobAgendado)
+    {
+        await using var context = _database.CreateContext();
+        var job = await context.JobsAgendados.SingleAsync(item => item.IdJobAgendado == idJobAgendado);
+        context.JobsAgendados.Remove(job);
+        await context.SaveChangesAsync();
+    }
+
+    private async Task<(bool PossuiJob, int Triggers, string Estados, int JobsBanco)> CapturarEstadoAsync(
+        int idJobAgendado)
+    {
+        var jobKey = JobKeyFor(idJobAgendado);
+        var possuiJob = await _scheduler.GetJobDetail(jobKey) != null;
+        var triggers = await _scheduler.GetTriggersOfJob(jobKey);
+        var estados = new List<string>();
+
+        foreach (var trigger in triggers.OrderBy(item => item.Key.Group).ThenBy(item => item.Key.Name))
+        {
+            var estado = await _scheduler.GetTriggerState(trigger.Key);
+            estados.Add($"{trigger.Key.Group}/{trigger.Key.Name}/{estado}/{trigger.NextFireTimeUtc:o}");
+        }
+
+        await using var context = _database.CreateContext();
+        var jobsBanco = await context.JobsAgendados.CountAsync();
+        return (possuiJob, triggers.Count, string.Join(";", estados), jobsBanco);
+    }
+
+    private static DivergenciaAgendamento Divergencia(
+        JobSchedulerDiagnostico diagnostico,
+        string categoria) =>
+        Assert.Single(diagnostico.Divergencias, item => item.Categoria == categoria);
 
     [Fact]
     public async Task DispararAgoraAsync_SemJobDetail_DisparaUmaVezSemRecorrencia()
@@ -278,5 +321,274 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
         var simples = Assert.IsAssignableFrom<ISimpleTrigger>(manual);
         Assert.Equal(0, simples.RepeatCount);
         Assert.Equal(JobAgendadoOrigem.Manual.ToString(), manual.JobDataMap.GetString(JobConstants.OrigemKey));
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_ComBancoESchedulerConsistentes_NaoApontaDivergencias()
+    {
+        var job = await CriarJobAsync();
+        await _service.SincronizarAsync(job);
+
+        var diagnostico = await _service.DiagnosticarAsync();
+
+        Assert.Empty(diagnostico.ErrosConsultas);
+        Assert.Empty(diagnostico.Divergencias);
+        Assert.Equal(1, diagnostico.JobsBanco);
+        Assert.Equal(1, diagnostico.JobDetailsPaperFlow);
+        Assert.Equal(1, diagnostico.TriggersRecorrentes);
+        Assert.Equal(0, diagnostico.TriggersManuais);
+        Assert.Equal(0, diagnostico.FireInstancesAtivas);
+        Assert.Contains(
+            _logger.Entries,
+            entry => entry.Level == LogLevel.Information &&
+                entry.Message.Contains("Diagnóstico de agendamentos concluído.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_JobSemJobDetail_ApontaJobAusenteETriggerRecorrenteAusente()
+    {
+        var job = await CriarJobAsync();
+
+        var diagnostico = await _service.DiagnosticarAsync();
+
+        Assert.Empty(diagnostico.ErrosConsultas);
+        Assert.NotNull(Divergencia(diagnostico, "JobAusenteQuartz"));
+        Assert.NotNull(Divergencia(diagnostico, "TriggerRecorrenteAusente"));
+        Assert.Equal(job.IdJobAgendado, Divergencia(diagnostico, "JobAusenteQuartz").IdJobAgendado);
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_JobOrfaoNoQuartz_ApontaJobETriggerOrfaos()
+    {
+        var job = await CriarJobAsync();
+        await _service.SincronizarAsync(job);
+        await ExcluirJobAsync(job.IdJobAgendado);
+
+        var diagnostico = await _service.DiagnosticarAsync();
+
+        Assert.Empty(diagnostico.ErrosConsultas);
+        Assert.NotNull(Divergencia(diagnostico, "JobOrfao"));
+        Assert.NotNull(Divergencia(diagnostico, "TriggerRecorrenteOrfao"));
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_JobAtivoSemTrigger_ApontaTriggerRecorrenteAusente()
+    {
+        var job = await CriarJobAsync();
+        await _service.SincronizarAsync(job);
+        await _scheduler.UnscheduleJob(TriggerKeyFor(job.IdJobAgendado));
+
+        var diagnostico = await _service.DiagnosticarAsync();
+
+        Assert.NotNull(Divergencia(diagnostico, "TriggerRecorrenteAusente"));
+        Assert.DoesNotContain(diagnostico.Divergencias, item => item.Categoria == "TriggerRecorrenteOrfao");
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_JobAtivoComTriggerPausado_ApontaEstadoDivergente()
+    {
+        var job = await CriarJobAsync();
+        await _service.SincronizarAsync(job);
+        await _scheduler.PauseTrigger(TriggerKeyFor(job.IdJobAgendado));
+
+        var diagnostico = await _service.DiagnosticarAsync();
+
+        Assert.NotNull(Divergencia(diagnostico, "EstadoDivergente"));
+        Assert.DoesNotContain(diagnostico.Divergencias, item => item.Categoria == "ConfiguracaoDivergente");
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_JobInativoComTriggerAtivo_ApontaEstadoDivergente()
+    {
+        var job = await CriarJobAsync();
+        await AtualizarJobAsync(job.IdJobAgendado, item => item.Ativo = false);
+        job.Ativo = false;
+        await _service.SincronizarAsync(job);
+        await _scheduler.ResumeTrigger(TriggerKeyFor(job.IdJobAgendado));
+
+        var diagnostico = await _service.DiagnosticarAsync();
+
+        Assert.NotNull(Divergencia(diagnostico, "EstadoDivergente"));
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_ConfiguracaoAlteradaNoBanco_ApontaConfiguracaoDivergente()
+    {
+        var job = await CriarJobAsync(JobAgendadoFrequencia.Intervalo);
+        await _service.SincronizarAsync(job);
+        await AtualizarJobAsync(job.IdJobAgendado, item => item.IntervaloMinutos = 45);
+
+        var diagnostico = await _service.DiagnosticarAsync();
+
+        Assert.NotNull(Divergencia(diagnostico, "ConfiguracaoDivergente"));
+        Assert.DoesNotContain(diagnostico.Divergencias, item => item.Categoria == "EstadoDivergente");
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_TriggerManualDeJobExistente_RegistraSemDivergencia()
+    {
+        var job = await CriarJobAsync();
+        await _service.DispararAgoraAsync(job.IdJobAgendado);
+
+        var diagnostico = await _service.DiagnosticarAsync();
+
+        var manual = Assert.Single(diagnostico.TriggersManuaisDetalhes);
+        Assert.True(manual.JobExistenteNoBanco);
+        Assert.Equal(job.IdJobAgendado, manual.IdJobAgendado);
+        Assert.Equal(1, diagnostico.TriggersManuais);
+        Assert.DoesNotContain(diagnostico.Divergencias, item => item.Categoria == "TriggerManualOrfao");
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_TriggerManualDeJobExcluido_ApontaTriggerManualOrfao()
+    {
+        var job = await CriarJobAsync();
+        await _service.DispararAgoraAsync(job.IdJobAgendado);
+        await ExcluirJobAsync(job.IdJobAgendado);
+
+        var diagnostico = await _service.DiagnosticarAsync();
+
+        Assert.NotNull(Divergencia(diagnostico, "TriggerManualOrfao"));
+        var manual = Assert.Single(diagnostico.TriggersManuaisDetalhes);
+        Assert.False(manual.JobExistenteNoBanco);
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_IgnoraTriggersDeOutrosGrupos()
+    {
+        var job = await CriarJobAsync();
+        await _service.SincronizarAsync(job);
+
+        var externo = TriggerBuilder.Create()
+            .WithIdentity("externo", "outro-grupo")
+            .ForJob(JobKeyFor(job.IdJobAgendado))
+            .StartNow()
+            .WithSchedule(SimpleScheduleBuilder.Create()
+                .WithInterval(TimeSpan.FromDays(1))
+                .RepeatForever())
+            .Build();
+        await _scheduler.ScheduleJob(externo, new ScheduleJobOptions());
+
+        var diagnostico = await _service.DiagnosticarAsync();
+
+        Assert.Equal(1, diagnostico.TriggersRecorrentes);
+        Assert.DoesNotContain(diagnostico.Divergencias, item => item.Categoria == "TriggerRecorrenteOrfao");
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_ComExecucaoAtiva_MarcaDivergenciaComExecucaoAtiva()
+    {
+        JobBlocante.Reset();
+        await _scheduler.Start();
+
+        try
+        {
+            var job = await CriarJobAsync();
+            var jobKey = JobKeyFor(job.IdJobAgendado);
+
+            await _scheduler.AddJob(
+                JobBuilder.Create<JobBlocante>()
+                    .WithIdentity(jobKey)
+                    .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
+                    .Build(),
+                new AddJobOptions { StoreNonDurableWhileAwaitingScheduling = true });
+
+            var trigger = TriggerBuilder.Create()
+                .WithIdentity(TriggerKeyFor(job.IdJobAgendado))
+                .ForJob(jobKey)
+                .UsingJobData(JobConstants.IdJobAgendadoKey, job.IdJobAgendado)
+                .UsingJobData(JobConstants.OrigemKey, JobAgendadoOrigem.Agendado.ToString())
+                .StartNow()
+                .WithSchedule(SimpleScheduleBuilder.Create()
+                    .WithInterval(TimeSpan.FromMinutes(5))
+                    .RepeatForever())
+                .Build();
+            await _scheduler.ScheduleJob(trigger, new ScheduleJobOptions { Replace = true });
+
+            await JobBlocante.Iniciado.WaitAsync(TimeSpan.FromSeconds(10));
+
+            var diagnostico = await _service.DiagnosticarAsync();
+
+            Assert.Equal(1, diagnostico.FireInstancesAtivas);
+            Assert.Contains(diagnostico.Divergencias, item => item.ExecucaoAtiva);
+        }
+        finally
+        {
+            JobBlocante.Liberar();
+        }
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_Repetido_NaoAlteraEstadoNemResultado()
+    {
+        var job = await CriarJobAsync();
+        await _service.SincronizarAsync(job);
+        await _service.DispararAgoraAsync(job.IdJobAgendado);
+
+        var estadoAntes = await CapturarEstadoAsync(job.IdJobAgendado);
+        var primeiro = await _service.DiagnosticarAsync();
+        var segundo = await _service.DiagnosticarAsync();
+        var estadoDepois = await CapturarEstadoAsync(job.IdJobAgendado);
+
+        Assert.Equal(estadoAntes, estadoDepois);
+        Assert.Equal(
+            primeiro.Divergencias.Select(item => item.Categoria),
+            segundo.Divergencias.Select(item => item.Categoria));
+        Assert.Equal(primeiro.TriggersManuaisDetalhes.Count, segundo.TriggersManuaisDetalhes.Count);
+        Assert.Empty(primeiro.ErrosConsultas);
+        Assert.Empty(segundo.ErrosConsultas);
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_FalhaNaConsultaDoBanco_RegistraErroSemDivergencias()
+    {
+        var servico = new QuartzJobSchedulerService(
+            _scheduler,
+            new FabricaPersistenciaFalha(),
+            _logger);
+
+        var diagnostico = await servico.DiagnosticarAsync();
+
+        Assert.Contains("Banco", diagnostico.ErrosConsultas);
+        Assert.Empty(diagnostico.Divergencias);
+        Assert.Contains(
+            _logger.Entries,
+            entry => entry.Level == LogLevel.Error &&
+                string.Equals(entry.Values["Origem"] as string, "Banco", StringComparison.Ordinal));
+        Assert.DoesNotContain("segredo", _logger.Entries.Select(item => item.Message));
+        Assert.DoesNotContain(
+            "segredo",
+            _logger.Entries.SelectMany(item => item.Values.Values).OfType<string>());
+    }
+
+    private sealed class JobBlocante : IJob
+    {
+        private static TaskCompletionSource<bool> _iniciado = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private static TaskCompletionSource<bool> _liberar = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public static Task Iniciado => _iniciado.Task;
+
+        public static void Reset()
+        {
+            _iniciado = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _liberar = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public static void Liberar() => _liberar.TrySetResult(true);
+
+        public async ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken)
+        {
+            _iniciado.TrySetResult(true);
+            await _liberar.Task.WaitAsync(cancellationToken);
+        }
+    }
+
+    private sealed class FabricaPersistenciaFalha : IDbContextFactory<PaperFlowContext>
+    {
+        public PaperFlowContext CreateDbContext() =>
+            throw new InvalidOperationException("Falha secreta=123");
+
+        public Task<PaperFlowContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Falha secreta=123");
     }
 }
