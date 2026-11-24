@@ -44,7 +44,7 @@ else
                         Style="width: 100%;" Density="Density.Compact"
                         AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive" AllowSorting="true" AllowPaging="true"
                         AllowColumnResize="true"
-                        PageSize="@PaginacaoPadrao.TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
+                        @bind-PageSize="TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
                         ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
                         Filter="@(_ => AoFiltrar())"
                         FilterCleared="@(_ => AoFiltrar())"
@@ -143,6 +143,7 @@ else
     private readonly HashSet<int> ReaberturasEmAndamento = new();
     private bool Carregando = true;
     private bool Inicializado;
+    private int TamanhoPagina = PaginacaoPadrao.TamanhoPagina;
     private int TotalQtde;
     private double TotalValor;
 

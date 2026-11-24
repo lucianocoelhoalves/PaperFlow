@@ -47,7 +47,7 @@
             <div class="pf-grid-wrap">
                 <RadzenDataGrid @ref="GradeItensLocal" Data="@NovoPedido.Itens" TItem="ItemPedidoModel" class="pf-grid"
                                 Style="width: 100%;" Density="Density.Compact"
-                                AllowPaging="true" PageSize="@PaginacaoPadrao.TamanhoPagina"
+                                AllowPaging="true" @bind-PageSize="TamanhoPagina"
                                 PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
                                 ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
                                 AllowColumnResize="true" Responsive="true">
@@ -149,7 +149,7 @@ else if (Pedido != null)
         <div class="pf-grid-wrap">
             <RadzenDataGrid Data="@Itens" TItem="ItemPedidoModel" class="pf-grid"
                             Style="width: 100%;" Density="Density.Compact"
-                            AllowPaging="true" PageSize="@PaginacaoPadrao.TamanhoPagina"
+                            AllowPaging="true" @bind-PageSize="TamanhoPagina"
                             PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
                             ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
                             AllowColumnResize="true" Responsive="true">
@@ -207,6 +207,7 @@ else
     [Parameter] public int ClienteIdInicial { get; set; }
     [Parameter] public EventCallback AposAlterar { get; set; }
 
+    private int TamanhoPagina = PaginacaoPadrao.TamanhoPagina;
     private NovoPedidoForm NovoPedido = new();
     private IReadOnlyList<ClienteModel> Clientes = new List<ClienteModel>();
     private IReadOnlyList<ProdutoModel> Produtos = new List<ProdutoModel>();

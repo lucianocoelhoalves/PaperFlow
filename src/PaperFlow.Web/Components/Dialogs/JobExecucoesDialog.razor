@@ -18,7 +18,7 @@ else
                         Style="width: 100%;" Density="Density.Compact"
                         AllowFiltering="true" FilterCaseSensitivity="FilterCaseSensitivity.CaseInsensitive"
                         AllowSorting="true" AllowPaging="true" AllowColumnResize="true"
-                        PageSize="@PaginacaoPadrao.TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
+                        @bind-PageSize="TamanhoPagina" PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
                         ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
                         Filter="@(_ => PaginacaoPadrao.PrimeiraPagina(Grade))"
                         FilterMode="FilterMode.Simple" Responsive="true"
@@ -69,6 +69,7 @@ else
 
     [Parameter] public int IdJobAgendado { get; set; }
 
+    private int TamanhoPagina = PaginacaoPadrao.TamanhoPagina;
     private RadzenDataGrid<JobExecucaoModel> Grade;
     private IReadOnlyList<JobExecucaoModel> Execucoes = new List<JobExecucaoModel>();
     private bool Carregando = true;
