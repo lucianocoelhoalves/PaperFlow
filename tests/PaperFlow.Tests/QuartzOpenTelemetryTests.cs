@@ -57,8 +57,26 @@ public class QuartzOpenTelemetryTests
 
             await scheduler.Start();
             await execucaoConcluida.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.True(tracerProvider.ForceFlush());
-            Assert.True(coletores.Reader.Collect(10_000));
+
+            for (var tentativa = 0; tentativa < 50; tentativa++)
+            {
+                Assert.True(tracerProvider.ForceFlush());
+                coletores.Metricas.Limpar();
+                Assert.True(coletores.Reader.Collect(10_000));
+
+                var pronto = coletores.Spans.Spans.Any(span =>
+                        span.Source.Name == QuartzInstrumentation.ActivitySourceName
+                        && span.OperationName == Quartz.Diagnostics.OperationName.Job.Execute)
+                    && coletores.Metricas.Nomes.Contains(
+                        QuartzInstrumentation.Instruments.JobExecutionDuration);
+
+                if (pronto)
+                {
+                    break;
+                }
+
+                await Task.Delay(20);
+            }
 
             var execucoes = coletores.Spans.Spans
                 .Where(span =>
@@ -241,6 +259,12 @@ public class QuartzOpenTelemetryTests
         public List<string> Nomes { get; } = new();
 
         public List<Dictionary<string, object?>> Pontos { get; } = new();
+
+        public void Limpar()
+        {
+            Nomes.Clear();
+            Pontos.Clear();
+        }
 
         public override ExportResult Export(in Batch<Metric> batch)
         {

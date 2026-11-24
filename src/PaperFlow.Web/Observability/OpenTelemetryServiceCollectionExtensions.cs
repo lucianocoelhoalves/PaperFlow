@@ -63,6 +63,7 @@ public static class OpenTelemetryServiceCollectionExtensions
             {
                 tracing.AddProcessor(new NpgsqlSensitiveDataProcessor())
                     .AddProcessor(new QuartzSensitiveDataProcessor())
+                    .AddProcessor(new SmtpSensitiveDataProcessor())
                     .AddAspNetCoreInstrumentation(options =>
                     {
                         options.EnrichWithException = (activity, _) => RemoverDadosDeUrl(activity);
@@ -74,7 +75,8 @@ public static class OpenTelemetryServiceCollectionExtensions
                         options.EnrichWithHttpResponseMessage = (activity, _) => RemoverDadosDeUrl(activity);
                     })
                     .AddNpgsql()
-                    .AddSource(QuartzInstrumentation.ActivitySourceName);
+                    .AddSource(QuartzInstrumentation.ActivitySourceName)
+                    .AddSource(SmtpInstrumentation.ActivitySourceName);
 
                 if (consoleExporterEnabled)
                 {
@@ -89,6 +91,7 @@ public static class OpenTelemetryServiceCollectionExtensions
                     .AddRuntimeInstrumentation()
                     .AddNpgsqlInstrumentation()
                     .AddMeter(QuartzInstrumentation.MeterName)
+                    .AddMeter(SmtpInstrumentation.MeterName)
                     .AddView(instrument =>
                     {
                         if (instrument.Meter.Name == NpgsqlMeterName)
@@ -110,6 +113,14 @@ public static class OpenTelemetryServiceCollectionExtensions
                             return new MetricStreamConfiguration
                             {
                                 TagKeys = QuartzMetricTagKeys
+                            };
+                        }
+
+                        if (instrument.Meter.Name == SmtpInstrumentation.MeterName)
+                        {
+                            return new MetricStreamConfiguration
+                            {
+                                TagKeys = SmtpInstrumentation.AllowedTagKeys
                             };
                         }
 
