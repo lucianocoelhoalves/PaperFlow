@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using PaperFlow.Services;
 
 namespace PaperFlow.Tests;
@@ -84,6 +86,40 @@ public class ViaCepServiceTests
         var resultado = await service.ConsultarAsync("01001000");
 
         Assert.Equal(ViaCepStatus.Indisponivel, resultado.Status);
+    }
+
+    [Fact]
+    public async Task ConsultarAsync_ComActivityAtiva_DevePropagarTraceparent()
+    {
+        await using var servidor = await TraceTestServer.CriarAsync();
+        var servicos = new ServiceCollection();
+        servicos.AddHttpClient();
+        using var provider = servicos.BuildServiceProvider();
+        var baseUrl = new Uri(servidor.BaseAddress, "ws/").ToString();
+        var service = CriarServico(provider.GetRequiredService<IHttpClientFactory>(), baseUrl);
+        using var activity = new Activity("consulta-cep").Start();
+
+        var resultado = await service.ConsultarAsync("01001000");
+
+        Assert.Equal(ViaCepStatus.Sucesso, resultado.Status);
+        Assert.True(ActivityContext.TryParse(servidor.UltimoTraceparent, null, out var contexto));
+        Assert.Equal(activity.TraceId, contexto.TraceId);
+        Assert.NotEqual(activity.SpanId, contexto.SpanId);
+    }
+
+    private static ViaCepService CriarServico(IHttpClientFactory factory, string? baseUrl = null)
+    {
+        var valores = new Dictionary<string, string?>();
+        if (baseUrl != null)
+        {
+            valores["ViaCep:BaseUrl"] = baseUrl;
+        }
+
+        var configuracao = new ConfigurationBuilder()
+            .AddInMemoryCollection(valores)
+            .Build();
+
+        return new ViaCepService(factory, configuracao);
     }
 
     private static ViaCepService CriarServico(HttpClient client, string? baseUrl = null)
