@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 
@@ -17,10 +18,21 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
         Exception exception,
         CancellationToken cancellationToken)
     {
+        var activity = Activity.Current;
+        var traceId = activity?.TraceId.ToString() ?? httpContext.TraceIdentifier;
+        var spanId = activity?.SpanId.ToString();
+
+        activity?.SetStatus(ActivityStatusCode.Error);
+
         _logger.LogError(
-            "Exceção não tratada. Tipo={ExceptionType}; Metodo={RequestMethod}; TraceId={TraceId}",
+            exception,
+            "Exceção não tratada. Tipo={ExceptionType}; Metodo={RequestMethod}; Path={RequestPath}; StatusCode={StatusCode}; TraceId={TraceId}; SpanId={SpanId}; RequestTraceIdentifier={RequestTraceIdentifier}",
             exception.GetType().FullName,
             httpContext.Request.Method,
+            httpContext.Request.Path.Value,
+            StatusCodes.Status500InternalServerError,
+            traceId,
+            spanId,
             httpContext.TraceIdentifier);
 
         if (httpContext.Response.HasStarted)
