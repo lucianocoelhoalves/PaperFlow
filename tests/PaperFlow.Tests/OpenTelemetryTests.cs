@@ -54,7 +54,7 @@ public class OpenTelemetryTests
         using var response = await client.GetAsync("/teste/42?token=segredo");
         var info = await response.Content.ReadFromJsonAsync<TraceInfoResposta>();
         Assert.True(app.Services.GetRequiredService<TracerProvider>().ForceFlush());
-        var span = coletores.Spans.Spans.FirstOrDefault(item =>
+        var span = await EsperarSpanAsync(coletores.Spans, item =>
             item.OperationName == "Microsoft.AspNetCore.Hosting.HttpRequestIn");
 
         Assert.True(span is not null, DescreverSpans(coletores.Spans.Spans));
@@ -81,10 +81,10 @@ public class OpenTelemetryTests
 
         using var response = await client.GetAsync(new Uri(alvo.BaseAddress, "/headers?token=segredo"));
         Assert.True(app.Services.GetRequiredService<TracerProvider>().ForceFlush());
-        var clienteSpan = coletores.Spans.Spans.FirstOrDefault(item =>
+        var clienteSpan = await EsperarSpanAsync(coletores.Spans, item =>
             item.OperationName == "System.Net.Http.HttpRequestOut"
             && ObterTag(item, "server.address")?.ToString() == alvo.BaseAddress.Host);
-        var servidorSpan = coletores.Spans.Spans.FirstOrDefault(item =>
+        var servidorSpan = await EsperarSpanAsync(coletores.Spans, item =>
             item.OperationName == "Microsoft.AspNetCore.Hosting.HttpRequestIn"
             && ObterTag(item, "http.route")?.ToString() == "/headers");
 
@@ -415,6 +415,25 @@ public class OpenTelemetryTests
     private static string DescreverSpans(IEnumerable<Activity> spans) => string.Join(
         "\n---\n",
         spans.Select(span => $"{span.OperationName} trace={span.TraceId} span={span.SpanId} parent={span.ParentSpanId} flags={span.ActivityTraceFlags}: {string.Join(", ", span.TagObjects.Select(tag => $"{tag.Key}={tag.Value}"))}"));
+
+    private static async Task<Activity> EsperarSpanAsync(
+        SpanCaptureProcessor processador,
+        Func<Activity, bool> predicado)
+    {
+        for (var tentativa = 0; tentativa < 50; tentativa++)
+        {
+            var span = processador.Spans.FirstOrDefault(predicado);
+            if (span is not null)
+            {
+                return span;
+            }
+
+            await Task.Delay(20);
+        }
+
+        return processador.Spans.FirstOrDefault(predicado)
+            ?? throw new InvalidOperationException(DescreverSpans(processador.Spans));
+    }
 
     private static object? ObterTag(Activity activity, string nome) => activity.GetTagItem(nome);
 

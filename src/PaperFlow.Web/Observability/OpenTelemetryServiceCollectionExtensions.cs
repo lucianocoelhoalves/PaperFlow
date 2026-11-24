@@ -8,6 +8,7 @@ using OpenTelemetry;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
+using Quartz.Diagnostics;
 
 namespace PaperFlow.Observability;
 
@@ -17,6 +18,22 @@ public static class OpenTelemetryServiceCollectionExtensions
     public const string ConsoleExporterEnabledKey = "OpenTelemetry:ConsoleExporter:Enabled";
 
     private const string NpgsqlMeterName = "Npgsql";
+    private const string ErrorTypeTagName = "error.type";
+
+    private static readonly string[] QuartzMetricTagKeys =
+    [
+        ActivityTags.SchedulerName,
+        ActivityTags.JobGroup,
+        ActivityTags.TriggerGroup,
+        ActivityTags.ExecutionGroup,
+        ActivityTags.JobType,
+        ActivityTags.JobResult,
+        ActivityTags.FiringOrigin,
+        ActivityTags.JobStoreOperation,
+        ActivityTags.JobStoreLock,
+        ActivityTags.JobStoreLockReason,
+        ErrorTypeTagName
+    ];
 
     public static IServiceCollection AddPaperFlowOpenTelemetry(
         this IServiceCollection services,
@@ -27,6 +44,7 @@ public static class OpenTelemetryServiceCollectionExtensions
             && configuration.GetValue<bool>(ConsoleExporterEnabledKey);
 
         _ = NpgsqlExceptionSanitizer.Obter();
+        _ = QuartzExceptionSanitizer.Obter();
 
         services.AddOpenTelemetry()
             .ConfigureResource(resource =>
@@ -44,6 +62,7 @@ public static class OpenTelemetryServiceCollectionExtensions
             .WithTracing(tracing =>
             {
                 tracing.AddProcessor(new NpgsqlSensitiveDataProcessor())
+                    .AddProcessor(new QuartzSensitiveDataProcessor())
                     .AddAspNetCoreInstrumentation(options =>
                     {
                         options.EnrichWithException = (activity, _) => RemoverDadosDeUrl(activity);
@@ -54,7 +73,8 @@ public static class OpenTelemetryServiceCollectionExtensions
                         options.EnrichWithException = (activity, _) => RemoverDadosDeUrl(activity);
                         options.EnrichWithHttpResponseMessage = (activity, _) => RemoverDadosDeUrl(activity);
                     })
-                    .AddNpgsql();
+                    .AddNpgsql()
+                    .AddSource(QuartzInstrumentation.ActivitySourceName);
 
                 if (consoleExporterEnabled)
                 {
@@ -68,9 +88,12 @@ public static class OpenTelemetryServiceCollectionExtensions
                     .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation()
                     .AddNpgsqlInstrumentation()
+                    .AddMeter(QuartzInstrumentation.MeterName)
                     .AddView(instrument =>
-                        instrument.Meter.Name == NpgsqlMeterName
-                            ? new MetricStreamConfiguration
+                    {
+                        if (instrument.Meter.Name == NpgsqlMeterName)
+                        {
+                            return new MetricStreamConfiguration
                             {
                                 TagKeys =
                                 [
@@ -79,8 +102,19 @@ public static class OpenTelemetryServiceCollectionExtensions
                                     "server.address",
                                     "server.port"
                                 ]
-                            }
-                            : null);
+                            };
+                        }
+
+                        if (instrument.Meter.Name == QuartzInstrumentation.MeterName)
+                        {
+                            return new MetricStreamConfiguration
+                            {
+                                TagKeys = QuartzMetricTagKeys
+                            };
+                        }
+
+                        return null;
+                    });
 
                 if (consoleExporterEnabled)
                 {
