@@ -587,6 +587,87 @@ public class JobExecucaoServiceTests : IAsyncLifetime
         Assert.Contains(execucoes, item => item.ErroDetalhes == "Execução interrompida pela aplicação.");
     }
 
+    [Fact]
+    public async Task RecuperarExecucoesInterrompidasAsync_DeveRespeitarTodosOsEstadosETolerancia()
+    {
+        var id = await IdJobAsync();
+        var agora = PaperFlowTime.Now;
+        var antigo = agora.AddHours(-2);
+        var recente = agora.AddMinutes(-5);
+
+        static JobExecucaoModel NovaExecucao(
+            int idJobAgendado,
+            DateTime referencia,
+            DateTime iniciadoEm,
+            JobExecucaoStatus status,
+            string? resultado = null) => new()
+            {
+                IdJobAgendado = idJobAgendado,
+                DataReferencia = referencia,
+                IniciadoEm = iniciadoEm,
+                Status = status,
+                Resultado = resultado
+            };
+
+        await _database.SeedAsync(
+            NovaExecucao(id, new DateTime(2026, 11, 1), antigo, JobExecucaoStatus.Aguardando),
+            NovaExecucao(id, new DateTime(2026, 11, 2), antigo, JobExecucaoStatus.Executando),
+            NovaExecucao(id, new DateTime(2026, 11, 3), antigo, JobExecucaoStatus.Concluido, "Concluído."),
+            NovaExecucao(id, new DateTime(2026, 11, 4), antigo, JobExecucaoStatus.Falhou, "Falhou."),
+            NovaExecucao(id, new DateTime(2026, 11, 5), antigo, JobExecucaoStatus.Cancelado, "Execução cancelada."),
+            NovaExecucao(id, new DateTime(2026, 11, 6), recente, JobExecucaoStatus.Executando),
+            NovaExecucao(id, new DateTime(2026, 11, 7), recente, JobExecucaoStatus.Aguardando));
+
+        await _service.RecuperarExecucoesInterrompidasAsync();
+
+        var execucoes = await ListarAsync();
+        Assert.Equal(7, execucoes.Count);
+        var porReferencia = execucoes.ToDictionary(item => item.DataReferencia.Date);
+        foreach (var dia in new[] { 1, 2 })
+        {
+            var recuperada = porReferencia[new DateTime(2026, 11, dia)];
+            Assert.Equal(JobExecucaoStatus.Falhou, recuperada.Status);
+            Assert.Equal("Execução interrompida pela aplicação.", recuperada.ErroDetalhes);
+            Assert.Equal("A execução falhou.", recuperada.Resultado);
+            Assert.NotNull(recuperada.FinalizadoEm);
+            Assert.NotNull(recuperada.DuracaoSegundos);
+        }
+
+        Assert.Equal(JobExecucaoStatus.Concluido, porReferencia[new DateTime(2026, 11, 3)].Status);
+        Assert.Equal(JobExecucaoStatus.Falhou, porReferencia[new DateTime(2026, 11, 4)].Status);
+        Assert.Equal(JobExecucaoStatus.Cancelado, porReferencia[new DateTime(2026, 11, 5)].Status);
+        Assert.Equal(JobExecucaoStatus.Executando, porReferencia[new DateTime(2026, 11, 6)].Status);
+        Assert.Equal(JobExecucaoStatus.Aguardando, porReferencia[new DateTime(2026, 11, 7)].Status);
+        Assert.DoesNotContain(execucoes, item =>
+            item.DataReferencia.Day >= 3 && item.ErroDetalhes == "Execução interrompida pela aplicação.");
+    }
+
+    [Fact]
+    public async Task RecuperarExecucoesInterrompidasAsync_QuandoPersistenciaFalha_DevePropagarSemAlterarEstado()
+    {
+        var id = await IdJobAsync();
+        await _database.SeedAsync(new JobExecucaoModel
+        {
+            IdJobAgendado = id,
+            DataReferencia = new DateTime(2026, 11, 23),
+            IniciadoEm = PaperFlowTime.Now.AddHours(-2),
+            Status = JobExecucaoStatus.Executando,
+            Resultado = "Execução iniciada."
+        });
+        var interceptador = new InterceptadorAtualizacaoExecucao
+        {
+            Falha = new DbUpdateException("Falha técnica de persistência.")
+        };
+        var servico = new JobExecucaoService(new FabricaComInterceptador(_database.Options, interceptador));
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => servico.RecuperarExecucoesInterrompidasAsync());
+
+        var execucao = Assert.Single(await ListarAsync());
+        Assert.Equal(JobExecucaoStatus.Executando, execucao.Status);
+        Assert.Null(execucao.ErroDetalhes);
+        Assert.Null(execucao.FinalizadoEm);
+    }
+
     private sealed class FabricaComFalha : IDbContextFactory<PaperFlowContext>
     {
         private readonly DbContextOptions<PaperFlowContext> _options;

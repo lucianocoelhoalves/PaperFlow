@@ -241,44 +241,57 @@ public sealed class JobExecucaoService : IJobExecucaoService
         string erro)
     {
         await using var context = await _factory.CreateDbContextAsync();
-        var execucao = await context.JobExecucoes.FirstOrDefaultAsync(item => item.IdJobExecucao == idJobExecucao);
-        if (execucao == null)
-        {
-            return ServiceResult.Fail("Execução não encontrada.");
-        }
-
-        if (EhTerminal(execucao.Status))
-        {
-            return ServiceResult.Fail("Execução já encerrada; registro de e-mail ignorado.");
-        }
-
+        var agora = PaperFlowTime.Now;
+        var duracao = await ObterDuracaoSegundosAsync(context, idJobExecucao, agora);
         var enviado = status == JobEmailStatus.Enviado;
         var resultadoEmail = enviado ? ResultadoEmailSucesso : ResultadoEmailFalha;
-
-        context.JobExecucaoEmails.Add(new JobExecucaoEmailModel
-        {
-            IdJobExecucao = idJobExecucao,
-            Destinatario = Limit(destinatario, 128),
-            Assunto = Limit(assunto, 255),
-            Status = status,
-            EnviadoEm = enviado ? PaperFlowTime.Now : null,
-            Erro = enviado ? null : Limit(resultadoEmail.MensagemSegura, 2000)
-        });
-
-        if (enviado)
-        {
-            execucao.EnviouEmail = true;
-        }
-        else
-        {
-            execucao.EnviouEmail = false;
-            AplicarFalha(execucao, resultadoEmail);
-        }
+        var mensagem = Limit(resultadoEmail.MensagemSegura, 1000);
 
         try
         {
-            var alteracoes = await context.SaveChangesAsync();
-            return alteracoes > 0
+            var alteracoes = enviado
+                ? await context.JobExecucoes
+                    .Where(execucao =>
+                        execucao.IdJobExecucao == idJobExecucao
+                        && execucao.Status != JobExecucaoStatus.Concluido
+                        && execucao.Status != JobExecucaoStatus.Falhou
+                        && execucao.Status != JobExecucaoStatus.Cancelado)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(execucao => execucao.EnviouEmail, true))
+                : await context.JobExecucoes
+                    .Where(execucao =>
+                        execucao.IdJobExecucao == idJobExecucao
+                        && execucao.Status != JobExecucaoStatus.Concluido
+                        && execucao.Status != JobExecucaoStatus.Falhou
+                        && execucao.Status != JobExecucaoStatus.Cancelado)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(execucao => execucao.EnviouEmail, false)
+                        .SetProperty(execucao => execucao.Status, JobExecucaoStatus.Falhou)
+                        .SetProperty(execucao => execucao.FinalizadoEm, agora)
+                        .SetProperty(execucao => execucao.DuracaoSegundos, duracao)
+                        .SetProperty(execucao => execucao.Resultado, mensagem)
+                        .SetProperty(execucao => execucao.ErroDetalhes, (string)null));
+
+            if (alteracoes == 0)
+            {
+                var statusAtual = await ObterStatusAsync(context, idJobExecucao);
+                return statusAtual == null
+                    ? ServiceResult.Fail("Execução não encontrada.")
+                    : ServiceResult.Fail("Execução já encerrada; registro de e-mail ignorado.");
+            }
+
+            context.JobExecucaoEmails.Add(new JobExecucaoEmailModel
+            {
+                IdJobExecucao = idJobExecucao,
+                Destinatario = Limit(destinatario, 128),
+                Assunto = Limit(assunto, 255),
+                Status = status,
+                EnviadoEm = enviado ? agora : null,
+                Erro = enviado ? null : Limit(resultadoEmail.MensagemSegura, 2000)
+            });
+
+            var gravados = await context.SaveChangesAsync();
+            return gravados > 0
                 ? ServiceResult.Ok(enviado
                     ? "Envio de e-mail registrado."
                     : "Falha de envio registrada no histórico.")
@@ -362,19 +375,6 @@ public sealed class JobExecucaoService : IJobExecucaoService
             .Where(execucao => execucao.IdJobExecucao == idJobExecucao)
             .Select(execucao => (JobExecucaoStatus?)execucao.Status)
             .SingleOrDefaultAsync();
-
-    private static bool EhTerminal(JobExecucaoStatus status) =>
-        status is JobExecucaoStatus.Concluido or JobExecucaoStatus.Falhou or JobExecucaoStatus.Cancelado;
-
-    private static void AplicarFalha(JobExecucaoModel execucao, JobExecucaoResultado resultado)
-    {
-        var agora = PaperFlowTime.Now;
-        execucao.Status = JobExecucaoStatus.Falhou;
-        execucao.FinalizadoEm = agora;
-        execucao.DuracaoSegundos = (int)Math.Max(0, (agora - execucao.IniciadoEm).TotalSeconds);
-        execucao.Resultado = Limit(resultado.MensagemSegura, 1000);
-        execucao.ErroDetalhes = null;
-    }
 
     private static bool EhDuplicidadeExecucao(DbUpdateException exception)
     {
