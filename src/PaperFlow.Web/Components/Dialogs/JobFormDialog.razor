@@ -70,13 +70,13 @@
             }
         }
 
-        <div class="pf-field pf-col-6">
-            <RadzenCheckBox @bind-Value="Modelo.Ativo" Name="Ativo" />
+        <div class="pf-field pf-col-6 pf-field--switch">
+            <RadzenSwitch @bind-Value="Modelo.Ativo" Name="Ativo" />
             <RadzenLabel Text="Job ativo" Component="Ativo" />
         </div>
 
-        <div class="pf-field pf-col-6">
-            <RadzenCheckBox @bind-Value="Modelo.EnviarSemMovimentacao" Name="EnviarSemMovimentacao" />
+        <div class="pf-field pf-col-6 pf-field--switch">
+            <RadzenSwitch @bind-Value="Modelo.EnviarSemMovimentacao" Name="EnviarSemMovimentacao" />
             <RadzenLabel Text="Enviar e-mail mesmo sem movimentação" Component="EnviarSemMovimentacao" />
         </div>
     </div>

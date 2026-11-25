@@ -12,7 +12,8 @@ public class JobsAgendadosControllerTests
     public async Task Executar_QuandoDispararFalha_DeveRetornarFalhaSemDetalhesDaExcecao()
     {
         var agendamentos = new JobSchedulerDispatchFalso(new InvalidOperationException("senha-secreta"));
-        var controller = CriarController(agendamentos);
+        var jobs = new JobAgendadoServiceFalso { Job = new JobAgendadoModel { IdJobAgendado = 7, Ativo = true } };
+        var controller = CriarController(agendamentos, jobs: jobs);
 
         var resultado = await controller.Executar(7);
 
@@ -28,7 +29,8 @@ public class JobsAgendadosControllerTests
     public async Task Executar_QuandoDispararSucesso_DeveRetornarSucesso()
     {
         var agendamentos = new JobSchedulerDispatchFalso(null);
-        var controller = CriarController(agendamentos);
+        var jobs = new JobAgendadoServiceFalso { Job = new JobAgendadoModel { IdJobAgendado = 11, Ativo = true } };
+        var controller = CriarController(agendamentos, jobs: jobs);
 
         var resultado = await controller.Executar(11);
 
@@ -37,6 +39,34 @@ public class JobsAgendadosControllerTests
         Assert.Empty(resultado.Errors);
         Assert.Equal(1, agendamentos.ChamadasDisparar);
         Assert.Equal(11, agendamentos.UltimoId);
+    }
+
+    [Fact]
+    public async Task Executar_QuandoJobInativo_DeveRetornarFalhaSemDisparar()
+    {
+        var agendamentos = new JobSchedulerDispatchFalso(null);
+        var jobs = new JobAgendadoServiceFalso { Job = new JobAgendadoModel { IdJobAgendado = 5, Ativo = false } };
+        var controller = CriarController(agendamentos, jobs: jobs);
+
+        var resultado = await controller.Executar(5);
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Não é possível executar um job inativo.", resultado.Message);
+        Assert.Equal(0, agendamentos.ChamadasDisparar);
+    }
+
+    [Fact]
+    public async Task Executar_QuandoJobNaoEncontrado_DeveRetornarFalhaSemDisparar()
+    {
+        var agendamentos = new JobSchedulerDispatchFalso(null);
+        var jobs = new JobAgendadoServiceFalso { Job = null };
+        var controller = CriarController(agendamentos, jobs: jobs);
+
+        var resultado = await controller.Executar(99);
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Job agendado não encontrado.", resultado.Message);
+        Assert.Equal(0, agendamentos.ChamadasDisparar);
     }
 
     [Fact]
@@ -88,18 +118,21 @@ public class JobsAgendadosControllerTests
 
     private static JobsAgendadosController CriarController(
         IJobSchedulerDispatch agendamentos,
-        IJobExecucaoConsulta? execucoes = null) =>
-        new(new JobAgendadoServiceFalso(), execucoes ?? new JobExecucaoConsultaFalso(), agendamentos);
+        IJobExecucaoConsulta? execucoes = null,
+        JobAgendadoServiceFalso? jobs = null) =>
+        new(jobs ?? new JobAgendadoServiceFalso(), execucoes ?? new JobExecucaoConsultaFalso(), agendamentos);
 
     private sealed class JobAgendadoServiceFalso : IJobAgendadoService
     {
+        public JobAgendadoModel? Job { get; init; }
+
         public Task<IReadOnlyList<JobAgendadoModel>> ListarAsync() =>
             Task.FromResult<IReadOnlyList<JobAgendadoModel>>(Array.Empty<JobAgendadoModel>());
 
         public Task<IReadOnlyDictionary<int, string>> ObterEstadosAsync() =>
             Task.FromResult<IReadOnlyDictionary<int, string>>(new Dictionary<int, string>());
 
-        public Task<JobAgendadoModel> ObterAsync(int id) => Task.FromResult<JobAgendadoModel>(null!);
+        public Task<JobAgendadoModel> ObterAsync(int id) => Task.FromResult(Job!);
 
         public Task<ServiceResult<JobAgendadoModel>> SalvarAsync(JobAgendadoModel job, bool inclusao) =>
             Task.FromResult(ServiceResult<JobAgendadoModel>.Ok(job));

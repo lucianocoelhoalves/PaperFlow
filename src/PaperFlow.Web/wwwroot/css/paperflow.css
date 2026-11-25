@@ -755,6 +755,18 @@ a {
     font-weight: 600;
 }
 
+.pf-field--switch {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 3.5rem;
+}
+
+.pf-field--switch .rz-label {
+    margin: 0;
+    cursor: pointer;
+}
+
 .pf-form-actions {
     display: flex;
     flex-wrap: wrap;

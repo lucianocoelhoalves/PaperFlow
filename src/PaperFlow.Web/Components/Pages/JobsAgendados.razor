@@ -83,8 +83,9 @@ else
                                               ButtonStyle="ButtonStyle.Warning"
                                               Click="@(() => AlternarAsync(item))" />
                             </span>
-                            <span title="Executar agora">
+                            <span title="@(item.Ativo ? "Executar agora" : "Job inativo: ative para executar")">
                                 <RadzenButton Icon="bolt" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Success"
+                                              Disabled="@(!item.Ativo)"
                                               Click="@(() => ExecutarAsync(item))" />
                             </span>
                             <span title="Ver histórico de execuções">

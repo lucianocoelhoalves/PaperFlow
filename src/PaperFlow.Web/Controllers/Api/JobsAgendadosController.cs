@@ -86,6 +86,17 @@ public sealed class JobsAgendadosController : ControllerBase
     [ProducesResponseType(typeof(ApiResult), StatusCodes.Status200OK)]
     public async Task<ApiResult> Executar([FromRoute, BindRequired] int id)
     {
+        var job = await _jobs.ObterAsync(id);
+        if (job == null)
+        {
+            return ApiResultExtensions.ToApiResult(ServiceResult.Fail("Job agendado não encontrado."));
+        }
+
+        if (!job.Ativo)
+        {
+            return ApiResultExtensions.ToApiResult(ServiceResult.Fail("Não é possível executar um job inativo."));
+        }
+
         try
         {
             await _agendamentos.DispararAgoraAsync(id);
