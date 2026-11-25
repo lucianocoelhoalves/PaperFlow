@@ -258,7 +258,13 @@ namespace PaperFlow.Migrations
 
                     b.HasKey("IdPedido");
 
-                    b.HasIndex("IdCliente");
+                    b.HasIndex(new[] { "IdCliente" }, "IX_Pedido_IdCliente")
+                        .HasDatabaseName("IX_Pedido_IdCliente");
+
+                    b.HasIndex(new[] { "IdCliente" }, "IX_Pedido_IdCliente_DataPedido_EmAberto")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Pedido_IdCliente_DataPedido_EmAberto")
+                        .HasFilter("\"DataPedido\" IS NULL");
 
                     b.ToTable("Pedido");
                 });

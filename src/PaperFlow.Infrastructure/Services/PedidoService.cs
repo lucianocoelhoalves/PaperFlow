@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using PaperFlow.Models;
 using PaperFlow.Validators;
 
@@ -6,6 +7,9 @@ namespace PaperFlow.Services;
 
 public sealed class PedidoService : IPedidoService
 {
+    private const string IndicePedidoAbertoPorCliente = "IX_Pedido_IdCliente_DataPedido_EmAberto";
+    private const string MensagemConflitoPedidoAberto = "Já existe um pedido em aberto para este cliente.";
+
     private readonly IDbContextFactory<PaperFlowContext> _factory;
     private readonly PedidoValidator _validator;
 
@@ -117,6 +121,10 @@ public sealed class PedidoService : IPedidoService
                 await transacao.CommitAsync();
                 return ServiceResult<PedidoModel>.Ok(aberto, "Itens adicionados ao pedido em aberto com sucesso.");
             }
+            catch (DbUpdateException ex) when (EhConflitoPedidoAberto(ex))
+            {
+                return ServiceResult<PedidoModel>.Fail(MensagemConflitoPedidoAberto);
+            }
             catch (DbUpdateException)
             {
                 return ServiceResult<PedidoModel>.Fail("Não foi possível atualizar o pedido em aberto.");
@@ -149,6 +157,10 @@ public sealed class PedidoService : IPedidoService
             await context.SaveChangesAsync();
             await transacao.CommitAsync();
             return ServiceResult<PedidoModel>.Ok(pedido, "Pedido aberto criado com sucesso");
+        }
+        catch (DbUpdateException ex) when (EhConflitoPedidoAberto(ex))
+        {
+            return ServiceResult<PedidoModel>.Fail(MensagemConflitoPedidoAberto);
         }
         catch (DbUpdateException)
         {
@@ -349,9 +361,51 @@ public sealed class PedidoService : IPedidoService
 
             return ServiceResult.Fail("Somente pedidos entregues podem ser reabertos.");
         }
+        catch (DbUpdateException ex) when (EhConflitoPedidoAberto(ex))
+        {
+            return ServiceResult.Fail(MensagemConflitoPedidoAberto);
+        }
         catch (DbUpdateException)
         {
             return ServiceResult.Fail("Não foi possível reabrir o pedido.");
         }
+    }
+
+    private static bool EhConflitoPedidoAberto(DbUpdateException exception)
+    {
+        var pendentes = new Stack<Exception>();
+        var visitados = new HashSet<Exception>();
+        pendentes.Push(exception);
+
+        while (pendentes.Count > 0)
+        {
+            var atual = pendentes.Pop();
+            if (!visitados.Add(atual))
+            {
+                continue;
+            }
+
+            if (atual is PostgresException postgres
+                && postgres.SqlState == PostgresErrorCodes.UniqueViolation
+                && string.Equals(postgres.ConstraintName, IndicePedidoAbertoPorCliente, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (atual.InnerException != null)
+            {
+                pendentes.Push(atual.InnerException);
+            }
+
+            if (atual is AggregateException aggregate)
+            {
+                foreach (var interna in aggregate.InnerExceptions)
+                {
+                    pendentes.Push(interna);
+                }
+            }
+        }
+
+        return false;
     }
 }

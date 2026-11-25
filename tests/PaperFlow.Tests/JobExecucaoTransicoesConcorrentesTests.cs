@@ -170,26 +170,69 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task RegistrarEmailAsync_E_CancelarAsync_Concorrentes_NaoDevemSobrescreverCancelado()
+    public async Task RegistrarEmailAsync_E_CancelarAsync_Concorrentes_UmaTransicaoValidaPrevalece()
     {
         var idExecucao = await CriarExecucaoAsync(JobExecucaoStatus.Executando);
-        var (registro, porta) = await IniciarComPortaAsync(servico => servico.RegistrarEmailAsync(
+        var registro = _servico.RegistrarEmailAsync(
             idExecucao,
             "destino@example.com",
             "Relatório",
             JobEmailStatus.Falhou,
-            "segredo SMTP"));
+            "segredo SMTP");
+        var cancelamento = _servico.CancelarAsync(idExecucao);
 
-        var cancelamento = await _servico.CancelarAsync(idExecucao);
-        porta.Liberar();
-        var resultadoRegistro = await registro;
+        var resultados = await Task.WhenAll(registro, cancelamento);
+        var resultadoRegistro = resultados[0];
+        var resultadoCancelamento = resultados[1];
 
-        Assert.True(cancelamento.Success);
-        Assert.False(resultadoRegistro.Success);
-        Assert.Equal("Execução já encerrada; registro de e-mail ignorado.", resultadoRegistro.Message);
+        Assert.Equal(1, resultados.Count(resultado => resultado.Success));
         var execucao = Assert.Single(await ListarAsync());
-        Assert.Equal(JobExecucaoStatus.Cancelado, execucao.Status);
-        Assert.Equal("Execução cancelada.", execucao.Resultado);
-        Assert.Empty(execucao.Emails);
+        Assert.Contains(execucao.Status, new[] { JobExecucaoStatus.Cancelado, JobExecucaoStatus.Falhou });
+
+        if (execucao.Status == JobExecucaoStatus.Falhou)
+        {
+            Assert.True(resultadoRegistro.Success);
+            Assert.False(resultadoCancelamento.Success);
+            Assert.Equal("Falha de envio registrada no histórico.", resultadoRegistro.Message);
+            var email = Assert.Single(execucao.Emails);
+            Assert.Equal("destino@example.com", email.Destinatario);
+            Assert.Equal(JobEmailStatus.Falhou, email.Status);
+        }
+        else
+        {
+            Assert.True(resultadoCancelamento.Success);
+            Assert.False(resultadoRegistro.Success);
+            Assert.Equal("Execução já encerrada; registro de e-mail ignorado.", resultadoRegistro.Message);
+            Assert.Empty(execucao.Emails);
+        }
+    }
+
+    [Fact]
+    public async Task DuasChamadasDeRegistrarEmailAsync_Concorrentes_UmaTransicaoValidaPrevalece()
+    {
+        var idExecucao = await CriarExecucaoAsync(JobExecucaoStatus.Executando);
+        var primeiro = _servico.RegistrarEmailAsync(
+            idExecucao,
+            "primeiro@example.com",
+            "Relatório",
+            JobEmailStatus.Falhou,
+            "segredo SMTP 1");
+        var segundo = _servico.RegistrarEmailAsync(
+            idExecucao,
+            "segundo@example.com",
+            "Relatório",
+            JobEmailStatus.Falhou,
+            "segredo SMTP 2");
+
+        var resultados = await Task.WhenAll(primeiro, segundo);
+
+        Assert.Equal(1, resultados.Count(resultado => resultado.Success));
+        var execucao = Assert.Single(await ListarAsync());
+        Assert.Equal(JobExecucaoStatus.Falhou, execucao.Status);
+        Assert.Equal("Não foi possível enviar o e-mail.", execucao.Resultado);
+        var email = Assert.Single(execucao.Emails);
+        Assert.Contains(email.Destinatario, new[] { "primeiro@example.com", "segundo@example.com" });
+        Assert.Equal(JobEmailStatus.Falhou, email.Status);
+        Assert.Equal("Não foi possível enviar o e-mail.", email.Erro);
     }
 }

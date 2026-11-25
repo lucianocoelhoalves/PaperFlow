@@ -663,9 +663,10 @@ public class DashboardServiceTests : IAsyncLifetime
             Senha = "senha-teste"
         };
         await _database.SeedAsync(usuario);
-        await _database.ExecuteSqlAsync("PRAGMA foreign_keys = OFF;");
-        await _database.ExecuteSqlAsync(
-            $"UPDATE \"Pedido\" SET \"IdCliente\" = {usuario.IdUsuario} WHERE \"IdPedido\" = {pedidoId};");
+        await _database.ExecuteSqlAsync($"""
+            PRAGMA foreign_keys = OFF;
+            UPDATE "Pedido" SET "IdCliente" = {usuario.IdUsuario} WHERE "IdPedido" = {pedidoId};
+            """);
 
         var dados = await _service.ObterAsync(DashboardPeriodo.EsteMes);
 

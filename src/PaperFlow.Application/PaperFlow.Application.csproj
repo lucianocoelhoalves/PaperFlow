@@ -5,4 +5,10 @@
     <Nullable>disable</Nullable>
     <RootNamespace>PaperFlow</RootNamespace>
   </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>PaperFlow.Infrastructure</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
 </Project>

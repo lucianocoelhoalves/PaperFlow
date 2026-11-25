@@ -1,3 +1,5 @@
+using System.Data;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using PaperFlow.Models;
@@ -131,11 +133,8 @@ public sealed class JobExecucaoService : IJobExecucaoService
         try
         {
             var alteracoes = await context.JobExecucoes
-                .Where(execucao =>
-                    execucao.IdJobExecucao == idJobExecucao
-                    && execucao.Status != JobExecucaoStatus.Concluido
-                    && execucao.Status != JobExecucaoStatus.Falhou
-                    && execucao.Status != JobExecucaoStatus.Cancelado)
+                .Where(execucao => execucao.IdJobExecucao == idJobExecucao)
+                .Where(JobExecucaoTransicoes.EmEstadoAlteravel(JobExecucaoOperacao.Concluir))
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(execucao => execucao.Status, JobExecucaoStatus.Concluido)
                     .SetProperty(execucao => execucao.FinalizadoEm, agora)
@@ -170,11 +169,8 @@ public sealed class JobExecucaoService : IJobExecucaoService
         try
         {
             var alteracoes = await context.JobExecucoes
-                .Where(execucao =>
-                    execucao.IdJobExecucao == idJobExecucao
-                    && execucao.Status != JobExecucaoStatus.Concluido
-                    && execucao.Status != JobExecucaoStatus.Falhou
-                    && execucao.Status != JobExecucaoStatus.Cancelado)
+                .Where(execucao => execucao.IdJobExecucao == idJobExecucao)
+                .Where(JobExecucaoTransicoes.EmEstadoAlteravel(JobExecucaoOperacao.Falhar))
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(execucao => execucao.Status, JobExecucaoStatus.Falhou)
                     .SetProperty(execucao => execucao.FinalizadoEm, agora)
@@ -201,10 +197,8 @@ public sealed class JobExecucaoService : IJobExecucaoService
         try
         {
             var alteracoes = await context.JobExecucoes
-                .Where(execucao =>
-                    execucao.IdJobExecucao == idJobExecucao
-                    && (execucao.Status == JobExecucaoStatus.Aguardando
-                        || execucao.Status == JobExecucaoStatus.Executando))
+                .Where(execucao => execucao.IdJobExecucao == idJobExecucao)
+                .Where(JobExecucaoTransicoes.EmEstadoAlteravel(JobExecucaoOperacao.Cancelar))
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(execucao => execucao.Status, JobExecucaoStatus.Cancelado)
                     .SetProperty(execucao => execucao.FinalizadoEm, agora)
@@ -249,21 +243,18 @@ public sealed class JobExecucaoService : IJobExecucaoService
 
         try
         {
+            await using var transacao = await context.Database
+                .BeginTransactionAsync(IsolationLevel.ReadCommitted);
+
             var alteracoes = enviado
                 ? await context.JobExecucoes
-                    .Where(execucao =>
-                        execucao.IdJobExecucao == idJobExecucao
-                        && execucao.Status != JobExecucaoStatus.Concluido
-                        && execucao.Status != JobExecucaoStatus.Falhou
-                        && execucao.Status != JobExecucaoStatus.Cancelado)
+                    .Where(execucao => execucao.IdJobExecucao == idJobExecucao)
+                    .Where(JobExecucaoTransicoes.EmEstadoAlteravel(JobExecucaoOperacao.RegistrarEmail))
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(execucao => execucao.EnviouEmail, true))
                 : await context.JobExecucoes
-                    .Where(execucao =>
-                        execucao.IdJobExecucao == idJobExecucao
-                        && execucao.Status != JobExecucaoStatus.Concluido
-                        && execucao.Status != JobExecucaoStatus.Falhou
-                        && execucao.Status != JobExecucaoStatus.Cancelado)
+                    .Where(execucao => execucao.IdJobExecucao == idJobExecucao)
+                    .Where(JobExecucaoTransicoes.EmEstadoAlteravel(JobExecucaoOperacao.RegistrarEmail))
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(execucao => execucao.EnviouEmail, false)
                         .SetProperty(execucao => execucao.Status, JobExecucaoStatus.Falhou)
@@ -291,13 +282,21 @@ public sealed class JobExecucaoService : IJobExecucaoService
             });
 
             var gravados = await context.SaveChangesAsync();
-            return gravados > 0
-                ? ServiceResult.Ok(enviado
-                    ? "Envio de e-mail registrado."
-                    : "Falha de envio registrada no histórico.")
-                : ServiceResult.Fail(ResultadoPersistenciaEmail.MensagemSegura);
+            if (gravados == 0)
+            {
+                return ServiceResult.Fail(ResultadoPersistenciaEmail.MensagemSegura);
+            }
+
+            await transacao.CommitAsync();
+            return ServiceResult.Ok(enviado
+                ? "Envio de e-mail registrado."
+                : "Falha de envio registrada no histórico.");
         }
         catch (DbUpdateException)
+        {
+            return ServiceResult.Fail(ResultadoPersistenciaEmail.MensagemSegura);
+        }
+        catch (DbException)
         {
             return ServiceResult.Fail(ResultadoPersistenciaEmail.MensagemSegura);
         }
@@ -322,9 +321,8 @@ public sealed class JobExecucaoService : IJobExecucaoService
         var limite = agora.AddHours(-1);
         var interrompidas = await context.JobExecucoes
             .AsNoTracking()
-            .Where(execucao =>
-                (execucao.Status == JobExecucaoStatus.Executando || execucao.Status == JobExecucaoStatus.Aguardando)
-                && execucao.IniciadoEm < limite)
+            .Where(JobExecucaoTransicoes.EmEstadoAlteravel(JobExecucaoOperacao.Recuperar))
+            .Where(execucao => execucao.IniciadoEm < limite)
             .Select(execucao => new { execucao.IdJobExecucao, execucao.IniciadoEm })
             .ToListAsync();
 
@@ -332,9 +330,8 @@ public sealed class JobExecucaoService : IJobExecucaoService
         {
             var duracao = (int)Math.Max(0, (agora - execucao.IniciadoEm).TotalSeconds);
             await context.JobExecucoes
-                .Where(item =>
-                    item.IdJobExecucao == execucao.IdJobExecucao
-                    && (item.Status == JobExecucaoStatus.Executando || item.Status == JobExecucaoStatus.Aguardando))
+                .Where(item => item.IdJobExecucao == execucao.IdJobExecucao)
+                .Where(JobExecucaoTransicoes.EmEstadoAlteravel(JobExecucaoOperacao.Recuperar))
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(item => item.Status, JobExecucaoStatus.Falhou)
                     .SetProperty(item => item.FinalizadoEm, agora)

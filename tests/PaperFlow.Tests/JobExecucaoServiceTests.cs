@@ -368,6 +368,82 @@ public class JobExecucaoServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RegistrarEmailAsync_QuandoInsercaoDoHistoricoFalha_DeveReverterAtualizacao()
+    {
+        var id = await IdJobAsync();
+        await _database.SeedAsync(new JobExecucaoModel
+        {
+            IdJobAgendado = id,
+            DataReferencia = new DateTime(2026, 11, 23),
+            IniciadoEm = PaperFlowTime.Now.AddMinutes(-5),
+            Status = JobExecucaoStatus.Executando,
+            QuantidadePedidos = 3,
+            Pacotes = 7,
+            ValorTotal = 125.5,
+            Resultado = "Execução iniciada."
+        });
+        var idExecucao = (await ListarAsync()).Single().IdJobExecucao;
+
+        await _database.ExecuteSqlAsync("""
+            CREATE TRIGGER FalhaInsercaoEmail
+            BEFORE INSERT ON "JobExecucaoEmail"
+            BEGIN
+                SELECT RAISE(ABORT, 'falha de inserção');
+            END;
+            """);
+
+        var resultado = await _service.RegistrarEmailAsync(
+            idExecucao,
+            "destino@example.com",
+            "Relatório",
+            JobEmailStatus.Enviado,
+            null);
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Não foi possível registrar o envio de e-mail.", resultado.Message);
+        var execucao = Assert.Single(await ListarAsync());
+        Assert.Equal(JobExecucaoStatus.Executando, execucao.Status);
+        Assert.False(execucao.EnviouEmail);
+        Assert.Null(execucao.FinalizadoEm);
+        Assert.Null(execucao.DuracaoSegundos);
+        Assert.Equal("Execução iniciada.", execucao.Resultado);
+        Assert.Empty(execucao.Emails);
+    }
+
+    [Fact]
+    public async Task RegistrarEmailAsync_QuandoCommitFalha_DeveReverterAtualizacaoEHistorico()
+    {
+        var id = await IdJobAsync();
+        await _database.SeedAsync(new JobExecucaoModel
+        {
+            IdJobAgendado = id,
+            DataReferencia = new DateTime(2026, 11, 23),
+            IniciadoEm = PaperFlowTime.Now.AddMinutes(-5),
+            Status = JobExecucaoStatus.Executando,
+            Resultado = "Execução iniciada."
+        });
+        var idExecucao = (await ListarAsync()).Single().IdJobExecucao;
+        var servico = new JobExecucaoService(new FabricaComInterceptador(
+            _database.Options,
+            new InterceptadorFalhaCommit()));
+
+        var resultado = await servico.RegistrarEmailAsync(
+            idExecucao,
+            "destino@example.com",
+            "Relatório",
+            JobEmailStatus.Enviado,
+            null);
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Não foi possível registrar o envio de e-mail.", resultado.Message);
+        var execucao = Assert.Single(await ListarAsync());
+        Assert.Equal(JobExecucaoStatus.Executando, execucao.Status);
+        Assert.False(execucao.EnviouEmail);
+        Assert.Null(execucao.FinalizadoEm);
+        Assert.Empty(execucao.Emails);
+    }
+
+    [Fact]
     public void JobExecucaoStatus_DevePreservarValoresHistoricosEAdicionarCancelado()
     {
         Assert.Equal(0, (int)JobExecucaoStatus.Aguardando);

@@ -57,6 +57,18 @@ internal sealed class InterceptadorAtualizacaoExecucao : DbCommandInterceptor
     }
 }
 
+internal sealed class InterceptadorFalhaCommit : DbTransactionInterceptor
+{
+    public Exception Falha { get; init; } = new DbUpdateException("Falha técnica de persistência.");
+
+    public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+        DbTransaction transaction,
+        TransactionEventData eventData,
+        InterceptionResult result,
+        CancellationToken cancellationToken = default) =>
+        ValueTask.FromException<InterceptionResult>(Falha);
+}
+
 internal sealed class FabricaComInterceptador : IDbContextFactory<PaperFlowContext>
 {
     private readonly DbContextOptions<PaperFlowContext> _options;

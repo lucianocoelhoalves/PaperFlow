@@ -64,6 +64,16 @@ public class PaperFlowContext : DbContext
                 endereco.ToTable("Pedido");
             });
 
+        modelBuilder.Entity<PedidoModel>()
+            .HasIndex(pedido => pedido.IdCliente, "IX_Pedido_IdCliente")
+            .HasDatabaseName("IX_Pedido_IdCliente");
+
+        modelBuilder.Entity<PedidoModel>()
+            .HasIndex(pedido => pedido.IdCliente, "IX_Pedido_IdCliente_DataPedido_EmAberto")
+            .IsUnique()
+            .HasDatabaseName("IX_Pedido_IdCliente_DataPedido_EmAberto")
+            .HasFilter("\"DataPedido\" IS NULL");
+
         modelBuilder.Entity<JobAgendadoModel>()
             .Property(job => job.HoraDiaria)
             .HasColumnType("time without time zone");

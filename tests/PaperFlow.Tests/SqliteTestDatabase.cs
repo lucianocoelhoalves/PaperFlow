@@ -6,15 +6,16 @@ namespace PaperFlow.Tests;
 
 public sealed class SqliteTestDatabase : IAsyncDisposable
 {
-    private readonly SqliteConnection _connection;
+    private readonly SqliteConnection _conexaoManifestacao;
 
     public SqliteTestDatabase()
     {
-        _connection = new SqliteConnection("Data Source=:memory:");
-        _connection.Open();
+        var connectionString = $"Data Source=PaperFlowTestes-{Guid.NewGuid():N};Mode=Memory;Cache=Shared";
+        _conexaoManifestacao = new SqliteConnection(connectionString);
+        _conexaoManifestacao.Open();
 
         Options = new DbContextOptionsBuilder<PaperFlowContext>()
-            .UseSqlite(_connection)
+            .UseSqlite(connectionString)
             .Options;
 
         Factory = new TestContextFactory(Options);
@@ -48,7 +49,7 @@ public sealed class SqliteTestDatabase : IAsyncDisposable
         await context.Database.ExecuteSqlRawAsync(sql);
     }
 
-    public ValueTask DisposeAsync() => _connection.DisposeAsync();
+    public ValueTask DisposeAsync() => _conexaoManifestacao.DisposeAsync();
 
     private sealed class TestContextFactory : IDbContextFactory<PaperFlowContext>
     {
