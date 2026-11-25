@@ -3,6 +3,7 @@
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
 @inject NavigationManager Navigation
+@inject PedidoValidator ValidadorPedido
 
 @if (IdPedido == 0)
 {
@@ -285,6 +286,29 @@ else
     private string[] ErrosPrevisao(string campo) => _errosPrevisao.TryGetValue(campo, out var mensagens) ? mensagens : null;
     private bool TemErroPrevisao(string campo) => ErrosPrevisao(campo) != null;
 
+    private static IDictionary<string, string[]> MapearErrosCriacao(ValidationErrors erros)
+    {
+        var mapeados = erros.ToDictionary();
+        var chavesItens = mapeados.Keys
+            .Where(chave => chave == "ItensPedido" || chave.StartsWith("ItensPedido[", StringComparison.Ordinal))
+            .OrderBy(chave => chave, StringComparer.Ordinal)
+            .ToList();
+
+        if (chavesItens.Count == 0)
+        {
+            return mapeados;
+        }
+
+        var mensagensItens = chavesItens.SelectMany(chave => mapeados[chave]).ToArray();
+        foreach (var chave in chavesItens)
+        {
+            mapeados.Remove(chave);
+        }
+
+        mapeados["Itens"] = mensagensItens;
+        return mapeados;
+    }
+
     private string NomeProduto(int idProduto) => Produtos.FirstOrDefault(produto => produto.IdProduto == idProduto)?.Nome ?? "—";
 
     private async Task AdicionarItemAoFormulario()
@@ -341,22 +365,11 @@ else
 
     private async Task Criar(NovoPedidoForm _)
     {
-        _errosCriacao = new Dictionary<string, string[]>();
-
-        if (NovoPedido.ClienteId <= 0)
-        {
-            _errosCriacao[nameof(NovoPedido.ClienteId)] = new[] { "Selecione o cliente para criar o pedido." };
-        }
-
-        if (!NovoPedido.DataPrevisaoEntrega.HasValue || NovoPedido.DataPrevisaoEntrega.Value == default)
-        {
-            _errosCriacao[nameof(NovoPedido.DataPrevisaoEntrega)] = new[] { "Informe uma data de previsão de entrega válida." };
-        }
-
-        if (NovoPedido.Itens.Count == 0)
-        {
-            _errosCriacao[nameof(NovoPedido.Itens)] = new[] { "Adicione pelo menos um item ao pedido." };
-        }
+        var erros = ValidadorPedido.ValidateCriacao(
+            NovoPedido.ClienteId,
+            NovoPedido.DataPrevisaoEntrega,
+            NovoPedido.Itens);
+        _errosCriacao = MapearErrosCriacao(erros);
 
         if (_errosCriacao.Count > 0)
         {
@@ -390,12 +403,11 @@ else
 
     private async Task SalvarPrevisaoEntrega()
     {
-        _errosPrevisao = new Dictionary<string, string[]>();
+        _errosPrevisao = ValidadorPedido.ValidatePrevisaoEntrega(DataPrevisaoEntregaEdicao).ToDictionary();
 
-        if (!DataPrevisaoEntregaEdicao.HasValue || DataPrevisaoEntregaEdicao.Value == default)
+        if (_errosPrevisao.Count > 0)
         {
-            _errosPrevisao["DataPrevisaoEntrega"] = new[] { "Informe uma data de previsão de entrega válida." };
-            Notificacoes.Warning("Informe uma data de previsão de entrega válida.");
+            Notificacoes.Warning(_errosPrevisao["DataPrevisaoEntrega"][0]);
             return;
         }
 

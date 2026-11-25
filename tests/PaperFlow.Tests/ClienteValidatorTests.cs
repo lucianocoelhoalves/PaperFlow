@@ -96,4 +96,42 @@ public class ClienteValidatorTests
         // Assert
         Assert.False(erros.HasErrors);
     }
+
+    [Fact]
+    public void Validate_InclusaoFalse_DeveIgnorarParametroEUsarMesmasRegras()
+    {
+        var cliente = CriarCliente(" ");
+
+        var erros = _validator.Validate(cliente, inclusao: false);
+
+        Assert.Equal(
+            new[] { "Informe o nome do cliente." },
+            erros[nameof(ClienteModel.Nome)]);
+    }
+
+    [Fact]
+    public void Validate_NomeCom256CaracteresAposTrim_DeveUsarMensagemDeLimite()
+    {
+        var cliente = CriarCliente($" {new string('A', 256)} ");
+
+        var erros = _validator.Validate(cliente, inclusao: true);
+
+        Assert.Equal(
+            new[] { "O nome deve ter no máximo 255 caracteres." },
+            erros[nameof(ClienteModel.Nome)]);
+    }
+
+    [Fact]
+    public void Validate_CamposNaoValidados_ComValoresInvalidos_NaoDeveRetornarErros()
+    {
+        var cliente = CriarCliente();
+        cliente.Email = "email-invalido";
+        cliente.Senha = null!;
+        cliente.CPF = "123";
+        cliente.DataNascimento = DateTime.Now.AddDays(1);
+
+        var erros = _validator.Validate(cliente, inclusao: true);
+
+        Assert.False(erros.HasErrors);
+    }
 }

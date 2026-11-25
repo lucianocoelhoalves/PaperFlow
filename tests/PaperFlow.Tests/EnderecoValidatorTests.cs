@@ -138,4 +138,75 @@ public class EnderecoValidatorTests
 
         Assert.False(erros.HasErrors);
     }
+
+    [Fact]
+    public void Validate_CamposObrigatoriosAusentes_DeveUsarMensagensCanonicasPorCampo()
+    {
+        var endereco = new EnderecoModel();
+
+        var erros = _validator.Validate(endereco);
+
+        Assert.Equal(6, erros.Count);
+        Assert.Equal(new[] { "Informe o logradouro." }, erros[nameof(EnderecoModel.Logradouro)]);
+        Assert.Equal(new[] { "Informe o número." }, erros[nameof(EnderecoModel.Numero)]);
+        Assert.Equal(new[] { "Informe o bairro." }, erros[nameof(EnderecoModel.Bairro)]);
+        Assert.Equal(new[] { "Informe a cidade." }, erros[nameof(EnderecoModel.Cidade)]);
+        Assert.Equal(new[] { "Informe o estado." }, erros[nameof(EnderecoModel.Estado)]);
+        Assert.Equal(new[] { "Informe o CEP." }, erros[nameof(EnderecoModel.CEP)]);
+    }
+
+    [Theory]
+    [InlineData("pr")]
+    [InlineData("pR")]
+    [InlineData("ZZ")]
+    public void Validate_EstadoComDuasLetras_DeveSerAceitoIndependenteDaCaixa(string estado)
+    {
+        var endereco = CriarEndereco();
+        endereco.Estado = estado;
+
+        var erros = _validator.Validate(endereco);
+
+        Assert.False(erros.HasErrors);
+    }
+
+    [Theory]
+    [InlineData("8000-0000")]
+    [InlineData("80000-00")]
+    public void Validate_CEPComHifenDeslocado_DeveUsarMensagemCanonica(string cep)
+    {
+        var endereco = CriarEndereco();
+        endereco.CEP = cep;
+
+        var erros = _validator.Validate(endereco);
+
+        Assert.Equal(
+            new[] { "Informe um CEP válido com 8 dígitos." },
+            erros[nameof(EnderecoModel.CEP)]);
+    }
+
+    [Fact]
+    public void Validate_CEPComEspacosNasExtremidades_DeveUsarMensagemCanonica()
+    {
+        var endereco = CriarEndereco();
+        endereco.CEP = " 80000-000";
+
+        var erros = _validator.Validate(endereco);
+
+        Assert.Equal(
+            new[] { "Informe um CEP válido com 8 dígitos." },
+            erros[nameof(EnderecoModel.CEP)]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    public void Validate_ComplementoNaoInformado_NaoDeveRetornarErros(string? complemento)
+    {
+        var endereco = CriarEndereco();
+        endereco.Complemento = complemento!;
+
+        var erros = _validator.Validate(endereco);
+
+        Assert.False(erros.HasErrors);
+    }
 }

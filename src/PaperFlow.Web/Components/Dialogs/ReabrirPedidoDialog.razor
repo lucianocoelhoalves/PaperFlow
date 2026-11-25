@@ -1,6 +1,7 @@
 @inject IApiClient Api
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
+@inject PedidoValidator ValidadorPedido
 
 <RadzenTemplateForm TItem="ReabrirPedidoFormModel" Data="@Formulario" Submit="Salvar">
     <div class="pf-form pf-form-grid">
@@ -39,16 +40,11 @@
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(Formulario.Motivo))
+        _erros = ValidadorPedido.ValidateReabertura(Formulario.Motivo).ToDictionary();
+        if (_erros.Count > 0)
         {
-            _erros = new Dictionary<string, string[]>
-            {
-                ["Motivo"] = new[] { "Informe o motivo da reabertura." }
-            };
             return;
         }
-
-        _erros = new Dictionary<string, string[]>();
 
         Salvando = true;
         try

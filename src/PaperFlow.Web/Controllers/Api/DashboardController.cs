@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using PaperFlow.Services;
 using PaperFlow.Services.Enums;
+using PaperFlow.Validators;
 
 namespace PaperFlow.Controllers.Api;
 
@@ -8,6 +9,7 @@ namespace PaperFlow.Controllers.Api;
 [Route("api/dashboard")]
 public sealed class DashboardController : ControllerBase
 {
+    private static readonly DashboardPeriodoValidator ValidadorPeriodo = new();
     private readonly IDashboardService _servico;
 
     public DashboardController(IDashboardService servico) => _servico = servico;
@@ -18,17 +20,10 @@ public sealed class DashboardController : ControllerBase
         [FromQuery] DateTime? dataInicial = null,
         [FromQuery] DateTime? dataFinal = null)
     {
-        if (periodo == DashboardPeriodo.Personalizado)
+        var erros = ValidadorPeriodo.Validate(periodo, dataInicial, dataFinal);
+        if (erros.HasErrors)
         {
-            if (!dataInicial.HasValue || !dataFinal.HasValue)
-            {
-                return BadRequest("Informe a data inicial e a data final do período personalizado.");
-            }
-
-            if (dataInicial.Value.Date > dataFinal.Value.Date)
-            {
-                return BadRequest("A data inicial não pode ser maior que a data final.");
-            }
+            return BadRequest(DashboardPeriodoValidator.ObterPrimeiraMensagem(erros));
         }
 
         return Ok(await _servico.ObterAsync(periodo, dataInicial, dataFinal));

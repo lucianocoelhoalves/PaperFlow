@@ -2,6 +2,7 @@
 @inject IApiClient Api
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
+@inject JobAgendadoValidator ValidadorJob
 
 <RadzenTemplateForm TItem="JobAgendadoModel" Data="@Modelo" Submit="Salvar">
     <div class="pf-form pf-form-grid">
@@ -179,6 +180,14 @@
             .OrderBy(dia => dia)
             .Select(dia => (char)('0' + dia))
             .ToArray());
+
+        var erros = ValidadorJob.Validate(Modelo, Inclusao).ToDictionary();
+        if (erros.Count > 0)
+        {
+            _erros = erros;
+            Notificacoes.Error("Revise os campos destacados.");
+            return;
+        }
 
         var resultado = Inclusao
             ? await Api.PostAsync("jobsagendados", Modelo)

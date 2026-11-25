@@ -3,6 +3,8 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using PaperFlow.Components.Pages;
 using PaperFlow.Services;
+using PaperFlow.Services.Enums;
+using PaperFlow.Validators;
 
 namespace PaperFlow.Tests;
 
@@ -47,7 +49,72 @@ public class HomeTests
         Assert.DoesNotContain("detalhe-secreto", entry.Values.Values.OfType<string>());
     }
 
-    private static void DefinirMembro(object destino, string nome, object valor)
+    [Fact]
+    public void ErrosIntervalo_SemDatas_DeveUsarMensagemCanonicaDaApplication()
+    {
+        var pagina = new Home();
+        DefinirMembro(pagina, "ValidadorPeriodo", new DashboardPeriodoValidator());
+        DefinirMembro(pagina, "Periodo", DashboardPeriodo.Personalizado);
+        DefinirMembro(pagina, "DataInicial", null);
+        DefinirMembro(pagina, "DataFinal", null);
+
+        Assert.Equal(
+            "Informe a data inicial e a data final do período personalizado.",
+            ObterMembro(pagina, "MensagemErroIntervalo"));
+        Assert.True((bool)ObterMembro(pagina, "DataInicialInvalida")!);
+        Assert.True((bool)ObterMembro(pagina, "DataFinalInvalida")!);
+        Assert.False((bool)ObterMembro(pagina, "IntervaloPersonalizadoValido")!);
+    }
+
+    [Fact]
+    public void ErrosIntervalo_DatasInvertidas_DeveUsarMensagemCanonicaDaApplication()
+    {
+        var pagina = new Home();
+        DefinirMembro(pagina, "ValidadorPeriodo", new DashboardPeriodoValidator());
+        DefinirMembro(pagina, "Periodo", DashboardPeriodo.Personalizado);
+        DefinirMembro(pagina, "DataInicial", new DateTime(2026, 11, 20));
+        DefinirMembro(pagina, "DataFinal", new DateTime(2026, 11, 19));
+
+        Assert.Equal(
+            "A data inicial não pode ser maior que a data final.",
+            ObterMembro(pagina, "MensagemErroIntervalo"));
+        Assert.True((bool)ObterMembro(pagina, "DataInicialInvalida")!);
+        Assert.False((bool)ObterMembro(pagina, "DataFinalInvalida")!);
+    }
+
+    [Fact]
+    public async Task CarregarAsync_PersonalizadoInvalido_NaoDeveConsultarApiNemNotificar()
+    {
+        var notificacoes = new NotificacoesFalso();
+        var logger = new TestLogger<Home>();
+        var pagina = new Home();
+        DefinirMembro(pagina, "Api", new ApiFalso());
+        DefinirMembro(pagina, "Notificacoes", notificacoes);
+        DefinirMembro(pagina, "Logger", logger);
+        DefinirMembro(pagina, "ValidadorPeriodo", new DashboardPeriodoValidator());
+        DefinirMembro(pagina, "Periodo", DashboardPeriodo.Personalizado);
+        DefinirMembro(pagina, "DataInicial", null);
+        DefinirMembro(pagina, "DataFinal", PaperFlowTime.Now.Date);
+
+        await InvocarCarregarAsync(pagina);
+
+        Assert.Empty(notificacoes.Erros);
+        Assert.Empty(logger.Entries);
+        Assert.Null(ObterMembro(pagina, "Dados"));
+    }
+
+    private static async Task InvocarCarregarAsync(object pagina)
+    {
+        var metodo = typeof(Home).GetMethod(
+            "CarregarAsync",
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            ?? throw new InvalidOperationException("CarregarAsync não encontrado.");
+
+        await (metodo.Invoke(pagina, null) as Task
+            ?? throw new InvalidOperationException("CarregarAsync não retornou Task."));
+    }
+
+    private static void DefinirMembro(object destino, string nome, object? valor)
     {
         var tipo = destino.GetType();
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;

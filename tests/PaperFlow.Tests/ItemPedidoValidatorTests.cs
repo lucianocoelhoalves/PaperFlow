@@ -107,4 +107,42 @@ public class ItemPedidoValidatorTests
 
         Assert.False(erros.HasErrors);
     }
+
+    [Fact]
+    public void ValidateSemPedido_ItemValido_DeveIgnorarIdPedidoENaoRetornarErros()
+    {
+        var item = CriarItem();
+        item.IdPedido = 0;
+
+        var erros = _validator.ValidateSemPedido(item, new[] { 2, 3 });
+
+        Assert.False(erros.HasErrors);
+    }
+
+    [Fact]
+    public void ValidateSemPedido_ProdutoDuplicado_DeveUsarMensagemCanonica()
+    {
+        var item = CriarItem();
+
+        var erros = _validator.ValidateSemPedido(item, new[] { 1, 2 });
+
+        Assert.Equal(
+            new[] { "Não é possível adicionar o mesmo produto mais de uma vez ao pedido." },
+            erros[nameof(ItemPedidoModel.IdProduto)]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void ValidateSemPedido_IdProdutoInvalido_DeveUsarMensagemCanonica(int idProduto)
+    {
+        var item = CriarItem();
+        item.IdProduto = idProduto;
+
+        var erros = _validator.ValidateSemPedido(item, Array.Empty<int>());
+
+        Assert.Equal(
+            new[] { "Selecione um produto." },
+            erros[nameof(ItemPedidoModel.IdProduto)]);
+    }
 }

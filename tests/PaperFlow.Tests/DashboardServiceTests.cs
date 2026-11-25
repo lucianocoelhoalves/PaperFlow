@@ -251,6 +251,7 @@ public class DashboardServiceTests : IAsyncLifetime
     {
         var hoje = Hoje;
         var clienteId = await SeedClienteAsync("Cliente");
+        var clienteForaDoPeriodo = await SeedClienteAsync("Cliente Fora do Período");
         var idCategoria = await SeedCategoriaAsync();
         var produtoId = await SeedProdutoAsync(idCategoria);
 
@@ -270,7 +271,7 @@ public class DashboardServiceTests : IAsyncLifetime
             valorTotal: 300);
         await SeedItemAsync(entregue, produtoId, 4);
         var foraDoPeriodo = await SeedPedidoAsync(
-            clienteId,
+            clienteForaDoPeriodo,
             dataCriacao: hoje.AddMonths(-2),
             valorTotal: 999);
         await SeedItemAsync(foraDoPeriodo, produtoId, 9);
@@ -302,18 +303,19 @@ public class DashboardServiceTests : IAsyncLifetime
     public async Task ObterAsync_LimitesDoIntervalo_DeveIncluirInicioEExcluirFim()
     {
         var intervalo = _service.ObterIntervalo(DashboardPeriodo.MesAnterior);
-        var clienteId = await SeedClienteAsync("Cliente");
+        var clienteInicio = await SeedClienteAsync("Cliente Início");
+        var clienteFim = await SeedClienteAsync("Cliente Fim");
 
-        await SeedPedidoAsync(clienteId, dataCriacao: intervalo.Inicio);
-        await SeedPedidoAsync(clienteId, dataCriacao: intervalo.FimExclusivo);
-        await SeedPedidoAsync(clienteId, dataPedido: intervalo.Inicio);
-        await SeedPedidoAsync(clienteId, dataPedido: intervalo.FimExclusivo);
+        await SeedPedidoAsync(clienteInicio, dataCriacao: intervalo.Inicio);
+        await SeedPedidoAsync(clienteFim, dataCriacao: intervalo.FimExclusivo);
+        await SeedPedidoAsync(clienteInicio, dataPedido: intervalo.Inicio);
+        await SeedPedidoAsync(clienteInicio, dataPedido: intervalo.FimExclusivo);
         await SeedPedidoAsync(
-            clienteId,
+            clienteInicio,
             dataPedido: intervalo.Inicio,
             dataEntrega: intervalo.Inicio);
         await SeedPedidoAsync(
-            clienteId,
+            clienteInicio,
             dataPedido: intervalo.FimExclusivo,
             dataEntrega: intervalo.FimExclusivo);
 
@@ -338,12 +340,13 @@ public class DashboardServiceTests : IAsyncLifetime
     public async Task ObterAsync_Hoje_EmAndamento_DeveIncluirPedidosAbertosIndependenteDaData()
     {
         var hoje = Hoje;
-        var clienteId = await SeedClienteAsync("Cliente");
+        var clienteAntigo = await SeedClienteAsync("Cliente Antigo");
+        var clienteFuturo = await SeedClienteAsync("Cliente Futuro");
 
-        await SeedPedidoAsync(clienteId, dataCriacao: hoje.AddDays(-30));
-        await SeedPedidoAsync(clienteId, dataCriacao: hoje.AddDays(30));
+        await SeedPedidoAsync(clienteAntigo, dataCriacao: hoje.AddDays(-30));
+        await SeedPedidoAsync(clienteFuturo, dataCriacao: hoje.AddDays(30));
         await SeedPedidoAsync(
-            clienteId,
+            clienteAntigo,
             dataCriacao: hoje.AddDays(-1),
             dataPedido: hoje.AddHours(10));
 
@@ -436,12 +439,15 @@ public class DashboardServiceTests : IAsyncLifetime
     public async Task ObterAsync_Hoje_EmAndamento_DeveUsarHoraMesmoForaDaFaixaDeOitoAsVinte()
     {
         var hoje = Hoje;
-        var clienteId = await SeedClienteAsync("Cliente");
+        var clienteSeisDez = await SeedClienteAsync("Cliente");
+        var clienteSeisCinquenta = await SeedClienteAsync("Cliente");
+        var clienteDez = await SeedClienteAsync("Cliente");
+        var clienteVinteEDois = await SeedClienteAsync("Cliente");
 
-        await SeedPedidoAsync(clienteId, dataCriacao: hoje.AddHours(6).AddMinutes(10));
-        await SeedPedidoAsync(clienteId, dataCriacao: hoje.AddHours(6).AddMinutes(50));
-        await SeedPedidoAsync(clienteId, dataCriacao: hoje.AddHours(10));
-        await SeedPedidoAsync(clienteId, dataCriacao: hoje.AddHours(22).AddMinutes(15));
+        await SeedPedidoAsync(clienteSeisDez, dataCriacao: hoje.AddHours(6).AddMinutes(10));
+        await SeedPedidoAsync(clienteSeisCinquenta, dataCriacao: hoje.AddHours(6).AddMinutes(50));
+        await SeedPedidoAsync(clienteDez, dataCriacao: hoje.AddHours(10));
+        await SeedPedidoAsync(clienteVinteEDois, dataCriacao: hoje.AddHours(22).AddMinutes(15));
 
         var dados = await _service.ObterAsync(DashboardPeriodo.Hoje);
 
@@ -606,6 +612,7 @@ public class DashboardServiceTests : IAsyncLifetime
         var hoje = Hoje;
         var carlos = await SeedClienteAsync("Carlos");
         var ana = await SeedClienteAsync("Ana");
+        var anaSegundoPedido = await SeedClienteAsync("Ana");
         var bruno = await SeedClienteAsync("Bruno");
         var idCategoria = await SeedCategoriaAsync();
         var produtoId = await SeedProdutoAsync(idCategoria);
@@ -614,7 +621,7 @@ public class DashboardServiceTests : IAsyncLifetime
         await SeedItemAsync(pedidoCarlos, produtoId, 4);
         var pedidoAnaUm = await SeedPedidoAsync(ana, dataCriacao: hoje.AddHours(10));
         await SeedItemAsync(pedidoAnaUm, produtoId, 2);
-        var pedidoAnaDois = await SeedPedidoAsync(ana, dataCriacao: hoje.AddHours(11));
+        var pedidoAnaDois = await SeedPedidoAsync(anaSegundoPedido, dataCriacao: hoje.AddHours(11));
         await SeedItemAsync(pedidoAnaDois, produtoId, 3);
         var pedidoBruno = await SeedPedidoAsync(bruno, dataCriacao: hoje.AddHours(12));
         await SeedItemAsync(pedidoBruno, produtoId, 1);
@@ -679,15 +686,18 @@ public class DashboardServiceTests : IAsyncLifetime
     {
         var inicio = new DateTime(Hoje.Year, Hoje.Month, 1);
         var fim = inicio.AddDays(10);
-        var clienteId = await SeedClienteAsync("Cliente");
+        var clienteInicio = await SeedClienteAsync("Cliente");
+        var clienteFim = await SeedClienteAsync("Cliente");
+        var clienteDepoisDoFim = await SeedClienteAsync("Cliente");
+        var clienteAntesDoInicio = await SeedClienteAsync("Cliente");
 
-        await SeedPedidoAsync(clienteId, dataCriacao: inicio, valorTotal: 100);
+        await SeedPedidoAsync(clienteInicio, dataCriacao: inicio, valorTotal: 100);
         await SeedPedidoAsync(
-            clienteId,
+            clienteFim,
             dataCriacao: fim.AddHours(23).AddMinutes(59).AddSeconds(59),
             valorTotal: 200);
-        await SeedPedidoAsync(clienteId, dataCriacao: fim.AddDays(1), valorTotal: 300);
-        await SeedPedidoAsync(clienteId, dataCriacao: inicio.AddDays(-1), valorTotal: 400);
+        await SeedPedidoAsync(clienteDepoisDoFim, dataCriacao: fim.AddDays(1), valorTotal: 300);
+        await SeedPedidoAsync(clienteAntesDoInicio, dataCriacao: inicio.AddDays(-1), valorTotal: 400);
 
         var dados = await _service.ObterAsync(DashboardPeriodo.Personalizado, inicio, fim);
 
@@ -708,6 +718,7 @@ public class DashboardServiceTests : IAsyncLifetime
         var inicio = new DateTime(Hoje.Year, Hoje.Month, 1);
         var fim = inicio.AddDays(5);
         var clienteId = await SeedClienteAsync("Cliente");
+        var clienteForaDoPeriodo = await SeedClienteAsync("Cliente Fora do Período");
 
         await SeedPedidoAsync(clienteId, dataCriacao: inicio.AddHours(9), valorTotal: 100);
         await SeedPedidoAsync(
@@ -721,7 +732,7 @@ public class DashboardServiceTests : IAsyncLifetime
             dataPedido: inicio.AddHours(12),
             dataEntrega: inicio.AddHours(15),
             valorTotal: 300);
-        await SeedPedidoAsync(clienteId, dataCriacao: inicio.AddDays(-1), valorTotal: 999);
+        await SeedPedidoAsync(clienteForaDoPeriodo, dataCriacao: inicio.AddDays(-1), valorTotal: 999);
 
         var dados = await _service.ObterAsync(DashboardPeriodo.Personalizado, inicio, fim);
 

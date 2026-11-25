@@ -1,5 +1,8 @@
+using System.Linq.Expressions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 using PaperFlow.Models;
 using PaperFlow.Services;
 using PaperFlow.Validators;
@@ -118,6 +121,92 @@ public class PedidoServiceTests : IAsyncLifetime
         return await context.Pedidos.AsNoTracking().SingleAsync(pedido => pedido.IdPedido == id);
     }
 
+    private const string IndicePedidoAberto = "IX_Pedido_IdCliente_DataPedido_EmAberto";
+    private const string MensagemConflitoPedidoAberto = "Já existe um pedido em aberto para este cliente.";
+
+    private static PostgresException ViolacaoPostgres(
+        string sqlState = "23505",
+        string constraintName = IndicePedidoAberto) =>
+        new(
+            "violação de unicidade simulada",
+            "ERROR",
+            "ERROR",
+            sqlState,
+            constraintName: constraintName);
+
+    private PedidoService CriarServicoComFalha(Exception excecao, bool falharNoSaveChanges)
+    {
+        var interceptador = new InterceptadorFalha(excecao, falharNoSaveChanges);
+        var factory = new FabricaComInterceptador(_database.Options, interceptador);
+        return new PedidoService(factory, new PedidoValidator());
+    }
+
+    private async Task<(ServiceResult<PedidoModel> Resultado, int ClienteId)> TentarCriarComFalhaAsync(
+        Exception excecao)
+    {
+        var clienteId = await SeedClienteAsync();
+        var idCategoria = await SeedCategoriaAsync();
+        var produtoId = await SeedProdutoAsync("Produto", idCategoria);
+        var servico = CriarServicoComFalha(excecao, falharNoSaveChanges: true);
+
+        var resultado = await servico.CriarOuObterAbertoAsync(
+            clienteId,
+            Previsao(),
+            new[] { NovoItemCriacao(produtoId) });
+
+        return (resultado, clienteId);
+    }
+
+    private sealed class FabricaComInterceptador : IDbContextFactory<PaperFlowContext>
+    {
+        private readonly DbContextOptions<PaperFlowContext> _options;
+
+        public FabricaComInterceptador(DbContextOptions<PaperFlowContext> options, IInterceptor interceptor)
+        {
+            _options = new DbContextOptionsBuilder<PaperFlowContext>(options)
+                .AddInterceptors(interceptor)
+                .Options;
+        }
+
+        public PaperFlowContext CreateDbContext() => new(_options);
+
+        public Task<PaperFlowContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(CreateDbContext());
+    }
+
+    private sealed class InterceptadorFalha : ISaveChangesInterceptor, IQueryExpressionInterceptor
+    {
+        private readonly Exception _excecao;
+        private readonly bool _falharNoSaveChanges;
+
+        public InterceptadorFalha(Exception excecao, bool falharNoSaveChanges)
+        {
+            _excecao = excecao;
+            _falharNoSaveChanges = falharNoSaveChanges;
+        }
+
+        public ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default) =>
+            _falharNoSaveChanges
+                ? ValueTask.FromException<InterceptionResult<int>>(_excecao)
+                : ValueTask.FromResult(result);
+
+        public Expression QueryCompilationStarting(
+            Expression queryExpression,
+            QueryExpressionEventData eventData)
+        {
+            if (!_falharNoSaveChanges)
+            {
+                throw _excecao;
+            }
+
+            return queryExpression;
+        }
+
+    }
+
     [Fact]
     public async Task ListarAsync_SemPedidos_DeveRetornarListaVazia()
     {
@@ -146,15 +235,17 @@ public class PedidoServiceTests : IAsyncLifetime
     [Fact]
     public async Task ListarAsync_DeveOrdenarPorDataEIdDecrescentes()
     {
-        var clienteId = await SeedClienteAsync();
+        var clienteAntigoId = await SeedClienteAsync("Antigo");
+        var clienteRecenteId = await SeedClienteAsync("Recente");
+        var clienteEmpateId = await SeedClienteAsync("Empate");
         var dataAntiga = new DateTime(2026, 1, 1);
         var dataRecente = new DateTime(2026, 3, 1);
-        var pedidoAntigo = await SeedPedidoAsync(clienteId, dataCriacao: dataAntiga);
-        var pedidoRecente = await SeedPedidoAsync(clienteId, dataCriacao: dataRecente);
+        var pedidoAntigo = await SeedPedidoAsync(clienteAntigoId, dataCriacao: dataAntiga);
+        var pedidoRecente = await SeedPedidoAsync(clienteRecenteId, dataCriacao: dataRecente);
         var pedidoFechado = await SeedPedidoAsync(
-            clienteId,
+            clienteAntigoId,
             dataPedido: new DateTime(2026, 2, 1));
-        var pedidoRecenteEmpate = await SeedPedidoAsync(clienteId, dataCriacao: dataRecente);
+        var pedidoRecenteEmpate = await SeedPedidoAsync(clienteEmpateId, dataCriacao: dataRecente);
 
         var pedidos = await _service.ListarAsync();
 
@@ -189,7 +280,9 @@ public class PedidoServiceTests : IAsyncLifetime
     {
         var clienteId = await SeedClienteAsync();
         var pedidoAntigo = await SeedPedidoAsync(clienteId, dataCriacao: new DateTime(2026, 1, 1));
-        var pedidoRecente = await SeedPedidoAsync(clienteId, dataCriacao: new DateTime(2026, 3, 1));
+        var pedidoRecente = await SeedPedidoAsync(
+            clienteId,
+            dataPedido: new DateTime(2026, 3, 1));
 
         var pedidos = await _service.ListarPorClienteAsync(clienteId);
 
@@ -857,6 +950,224 @@ public class PedidoServiceTests : IAsyncLifetime
             () => _service.ReabrirAsync(pedidoId, "Motivo"));
 
         var persistido = await ObterPedidoPersistidoAsync(pedidoId);
+        Assert.NotNull(persistido.DataEntrega);
+        Assert.Null(persistido.DataReabertura);
+    }
+
+    [Fact]
+    public async Task IndiceParcial_DeveExistirNoBancoSQLiteComFiltroDePedidoAberto()
+    {
+        await using var context = _database.CreateContext();
+        var definicoes = await context.Database
+            .SqlQueryRaw<string>(
+                $"SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '{IndicePedidoAberto}'")
+            .ToListAsync();
+
+        var definicao = Assert.Single(definicoes);
+        Assert.Contains("UNIQUE", definicao, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\"IdCliente\"", definicao, StringComparison.Ordinal);
+        Assert.Contains("\"DataPedido\" IS NULL", definicao, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task IndiceParcial_DevePermitirUmPedidoAbertoPorCliente()
+    {
+        var clienteId = await SeedClienteAsync();
+
+        var pedidoId = await SeedPedidoAsync(clienteId, dataCriacao: new DateTime(2026, 1, 1));
+
+        var persistido = await ObterPedidoPersistidoAsync(pedidoId);
+        Assert.Equal(clienteId, persistido.IdCliente);
+        Assert.Null(persistido.DataPedido);
+    }
+
+    [Fact]
+    public async Task IndiceParcial_DeveRejeitarSegundoPedidoAbertoDoMesmoCliente()
+    {
+        var clienteId = await SeedClienteAsync();
+        await SeedPedidoAsync(clienteId, dataCriacao: new DateTime(2026, 1, 1));
+
+        var excecao = await Assert.ThrowsAsync<DbUpdateException>(
+            () => SeedPedidoAsync(clienteId, dataCriacao: new DateTime(2026, 2, 1)));
+
+        Assert.IsAssignableFrom<SqliteException>(excecao.InnerException);
+        Assert.Single(await _service.ListarPorClienteAsync(clienteId));
+    }
+
+    [Fact]
+    public async Task IndiceParcial_DevePermitirPedidosAbertosDeClientesDiferentes()
+    {
+        var clienteUm = await SeedClienteAsync("Um");
+        var clienteDois = await SeedClienteAsync("Dois");
+
+        var pedidoUm = await SeedPedidoAsync(clienteUm, dataCriacao: new DateTime(2026, 1, 1));
+        var pedidoDois = await SeedPedidoAsync(clienteDois, dataCriacao: new DateTime(2026, 1, 1));
+
+        Assert.Null((await ObterPedidoPersistidoAsync(pedidoUm)).DataPedido);
+        Assert.Null((await ObterPedidoPersistidoAsync(pedidoDois)).DataPedido);
+    }
+
+    [Fact]
+    public async Task IndiceParcial_DevePermitirNovoPedidoAbertoAposFechamentoDoAnterior()
+    {
+        var clienteId = await SeedClienteAsync();
+        var idCategoria = await SeedCategoriaAsync();
+        var produtoId = await SeedProdutoAsync("Produto", idCategoria);
+        var pedidoId = await SeedPedidoAsync(clienteId, dataCriacao: new DateTime(2026, 1, 1));
+        await SeedItemAsync(pedidoId, produtoId);
+
+        var fechamento = await _service.FecharAsync(pedidoId);
+        Assert.True(fechamento.Success);
+
+        var novoPedidoId = await SeedPedidoAsync(clienteId, dataCriacao: new DateTime(2026, 2, 1));
+
+        Assert.NotNull((await ObterPedidoPersistidoAsync(pedidoId)).DataPedido);
+        Assert.Null((await ObterPedidoPersistidoAsync(novoPedidoId)).DataPedido);
+        Assert.Equal(2, (await _service.ListarPorClienteAsync(clienteId)).Count);
+    }
+
+    [Fact]
+    public async Task IndiceParcial_NaoDeveRestringirPedidosFechadosOuEntregues()
+    {
+        var clienteId = await SeedClienteAsync();
+        var dataReferencia = new DateTime(2026, 1, 1);
+
+        var fechadoUm = await SeedPedidoAsync(clienteId, dataPedido: dataReferencia);
+        var fechadoDois = await SeedPedidoAsync(clienteId, dataPedido: dataReferencia.AddDays(1));
+        var entregue = await SeedPedidoAsync(
+            clienteId,
+            dataPedido: dataReferencia.AddDays(2),
+            dataEntrega: dataReferencia.AddDays(3));
+
+        Assert.Equal(3, (await _service.ListarPorClienteAsync(clienteId)).Count);
+        Assert.NotNull((await ObterPedidoPersistidoAsync(fechadoUm)).DataPedido);
+        Assert.NotNull((await ObterPedidoPersistidoAsync(fechadoDois)).DataPedido);
+        Assert.NotNull((await ObterPedidoPersistidoAsync(entregue)).DataEntrega);
+    }
+
+    [Fact]
+    public async Task CriarOuObterAbertoAsync_ViolacaoDoIndice_DeveRetornarMensagemDeNegocio()
+    {
+        var (resultado, clienteId) = await TentarCriarComFalhaAsync(
+            new DbUpdateException("falha de persistência", ViolacaoPostgres()));
+
+        Assert.False(resultado.Success);
+        Assert.Equal(MensagemConflitoPedidoAberto, resultado.Message);
+        Assert.Empty(await _service.ListarPorClienteAsync(clienteId));
+    }
+
+    [Fact]
+    public async Task CriarOuObterAbertoAsync_SqlStateDiferente_DeveRetornarErroGenerico()
+    {
+        var (resultado, clienteId) = await TentarCriarComFalhaAsync(
+            new DbUpdateException(
+                "falha de persistência",
+                ViolacaoPostgres(sqlState: "23503")));
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Não foi possível criar o pedido.", resultado.Message);
+        Assert.Empty(await _service.ListarPorClienteAsync(clienteId));
+    }
+
+    [Fact]
+    public async Task CriarOuObterAbertoAsync_OutraConstraintUnica_DeveRetornarErroGenerico()
+    {
+        var (resultado, clienteId) = await TentarCriarComFalhaAsync(
+            new DbUpdateException(
+                "falha de persistência",
+                ViolacaoPostgres(constraintName: "IX_Outro_Indice")));
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Não foi possível criar o pedido.", resultado.Message);
+        Assert.Empty(await _service.ListarPorClienteAsync(clienteId));
+    }
+
+    [Fact]
+    public async Task CriarOuObterAbertoAsync_SemPostgresException_DeveRetornarErroGenerico()
+    {
+        var (resultado, clienteId) = await TentarCriarComFalhaAsync(
+            new DbUpdateException("falha de persistência", new InvalidOperationException("falha interna")));
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Não foi possível criar o pedido.", resultado.Message);
+        Assert.Empty(await _service.ListarPorClienteAsync(clienteId));
+    }
+
+    [Fact]
+    public async Task CriarOuObterAbertoAsync_ViolacaoAninhadaEmAggregate_DeveRetornarMensagemDeNegocio()
+    {
+        var (resultado, clienteId) = await TentarCriarComFalhaAsync(
+            new DbUpdateException("falha de persistência", new AggregateException(ViolacaoPostgres())));
+
+        Assert.False(resultado.Success);
+        Assert.Equal(MensagemConflitoPedidoAberto, resultado.Message);
+        Assert.Empty(await _service.ListarPorClienteAsync(clienteId));
+    }
+
+    [Fact]
+    public async Task CriarOuObterAbertoAsync_ExcecaoNaoRelacionada_DevePropagar()
+    {
+        var clienteId = await SeedClienteAsync();
+        var idCategoria = await SeedCategoriaAsync();
+        var produtoId = await SeedProdutoAsync("Produto", idCategoria);
+        var servico = CriarServicoComFalha(
+            new InvalidOperationException("falha não relacionada"),
+            falharNoSaveChanges: true);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => servico.CriarOuObterAbertoAsync(
+            clienteId,
+            Previsao(),
+            new[] { NovoItemCriacao(produtoId) }));
+
+        Assert.Empty(await _service.ListarPorClienteAsync(clienteId));
+    }
+
+    [Fact]
+    public async Task ReabrirAsync_ViolacaoDoIndice_DeveRetornarMensagemSemAlterarOsPedidos()
+    {
+        var clienteReabertura = await SeedClienteAsync("Reabertura");
+        var clienteAberto = await SeedClienteAsync("Aberto");
+        var pedidoEntregue = await SeedPedidoAsync(
+            clienteReabertura,
+            dataPedido: new DateTime(2026, 1, 2),
+            dataEntrega: new DateTime(2026, 1, 5));
+        var pedidoAberto = await SeedPedidoAsync(clienteAberto, dataCriacao: new DateTime(2026, 2, 1));
+        var servico = CriarServicoComFalha(
+            new DbUpdateException("falha de persistência", ViolacaoPostgres()),
+            falharNoSaveChanges: false);
+
+        var resultado = await servico.ReabrirAsync(pedidoEntregue, "Correção de dados");
+
+        Assert.False(resultado.Success);
+        Assert.Equal(MensagemConflitoPedidoAberto, resultado.Message);
+        var persistidoEntregue = await ObterPedidoPersistidoAsync(pedidoEntregue);
+        Assert.NotNull(persistidoEntregue.DataPedido);
+        Assert.NotNull(persistidoEntregue.DataEntrega);
+        Assert.Null(persistidoEntregue.DataReabertura);
+        var persistidoAberto = await ObterPedidoPersistidoAsync(pedidoAberto);
+        Assert.Null(persistidoAberto.DataPedido);
+        Assert.Null(persistidoAberto.DataEntrega);
+    }
+
+    [Fact]
+    public async Task ReabrirAsync_OutraViolacaoDeConstraint_DeveRetornarErroGenerico()
+    {
+        var clienteId = await SeedClienteAsync();
+        var pedidoEntregue = await SeedPedidoAsync(
+            clienteId,
+            dataPedido: new DateTime(2026, 1, 2),
+            dataEntrega: new DateTime(2026, 1, 5));
+        var servico = CriarServicoComFalha(
+            new DbUpdateException(
+                "falha de persistência",
+                ViolacaoPostgres(constraintName: "IX_Outro_Indice")),
+            falharNoSaveChanges: false);
+
+        var resultado = await servico.ReabrirAsync(pedidoEntregue, "Correção de dados");
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Não foi possível reabrir o pedido.", resultado.Message);
+        var persistido = await ObterPedidoPersistidoAsync(pedidoEntregue);
         Assert.NotNull(persistido.DataEntrega);
         Assert.Null(persistido.DataReabertura);
     }

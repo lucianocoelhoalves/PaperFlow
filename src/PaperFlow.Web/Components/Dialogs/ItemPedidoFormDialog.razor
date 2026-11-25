@@ -1,6 +1,7 @@
 @inject IApiClient Api
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
+@inject ItemPedidoValidator ValidadorItem
 
 <RadzenTemplateForm TItem="ItemPedidoModel" Data="@Modelo" Submit="Salvar">
     <div class="pf-form pf-form-grid">
@@ -75,26 +76,7 @@
     {
         if (AoAdicionar.HasDelegate)
         {
-            var erros = new Dictionary<string, string[]>();
-
-            if (item.IdProduto <= 0)
-            {
-                erros[nameof(item.IdProduto)] = new[] { "Selecione um produto." };
-            }
-            else if (ProdutosJaAdicionados.Contains(item.IdProduto))
-            {
-                erros[nameof(item.IdProduto)] = new[] { "Este produto já foi adicionado ao pedido." };
-            }
-
-            if (item.Quantidade <= 0)
-            {
-                erros[nameof(item.Quantidade)] = new[] { "A quantidade deve ser maior que zero." };
-            }
-
-            if (item.ValorUnitario <= 0)
-            {
-                erros[nameof(item.ValorUnitario)] = new[] { "O valor unitário deve ser maior que zero." };
-            }
+            var erros = ValidadorItem.ValidateSemPedido(item, ProdutosJaAdicionados).ToDictionary();
 
             if (erros.Count > 0)
             {
@@ -116,13 +98,16 @@
 
         item.IdPedido = IdPedido;
 
-        if (item.ValorUnitario <= 0)
+        var errosItem = ValidadorItem.Validate(item).ToDictionary();
+        if (errosItem.Count > 0)
         {
-            _erros = new Dictionary<string, string[]>
-            {
-                [nameof(item.ValorUnitario)] = new[] { "O valor unitário deve ser maior que zero." }
-            };
-            Notificacoes.Warning("Informe um valor unitário maior que zero.");
+            _erros = errosItem;
+            var primeiraMensagem = errosItem.Values.SelectMany(mensagens => mensagens).FirstOrDefault()
+                ?? "Revise os dados do item.";
+            Notificacoes.Warning(
+                errosItem.ContainsKey(nameof(item.ValorUnitario))
+                    ? "Informe um valor unitário maior que zero."
+                    : primeiraMensagem);
             return;
         }
 

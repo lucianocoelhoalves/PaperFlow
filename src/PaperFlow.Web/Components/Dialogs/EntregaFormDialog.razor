@@ -1,6 +1,7 @@
 @inject IApiClient Api
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
+@inject PedidoValidator ValidadorPedido
 
 <RadzenTemplateForm TItem="EntregaFormModel" Data="@Formulario" Submit="Salvar">
     <div class="pf-form pf-form-grid">
@@ -45,16 +46,11 @@
 
         var dataEntrega = Formulario.DataEntrega;
 
-        if (!dataEntrega.HasValue || dataEntrega.Value == default)
+        _erros = ValidadorPedido.ValidateEntrega(dataEntrega).ToDictionary();
+        if (_erros.Count > 0)
         {
-            _erros = new Dictionary<string, string[]>
-            {
-                ["DataEntrega"] = new[] { "Informe uma data de entrega válida." }
-            };
             return;
         }
-
-        _erros = new Dictionary<string, string[]>();
 
         Salvando = true;
         try

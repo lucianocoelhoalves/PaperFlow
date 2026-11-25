@@ -233,4 +233,88 @@ public class PedidoValidatorTests
             "Somente pedidos em aberto podem ser excluídos.",
             erros["DataPedido"]);
     }
+
+    [Fact]
+    public void ValidateCriacao_ClienteInvalido_DeveUsarMensagemCanonica()
+    {
+        var erros = _validator.ValidateCriacao(
+            0, new DateTime(2026, 12, 10), new List<ItemPedidoModel> { CriarItem() });
+
+        Assert.Equal(new[] { "Selecione o cliente para criar o pedido." }, erros["ClienteId"]);
+    }
+
+    [Fact]
+    public void ValidateCriacao_PrevisaoInvalida_DeveUsarMensagemCanonica()
+    {
+        var erros = _validator.ValidateCriacao(
+            1, null, new List<ItemPedidoModel> { CriarItem() });
+
+        Assert.Equal(
+            new[] { "Informe uma data de previsão de entrega válida." },
+            erros["DataPrevisaoEntrega"]);
+    }
+
+    [Fact]
+    public void ValidateCriacao_ItensComValoresNegativos_DeveUsarMensagensCanonicasNoIndiceUm()
+    {
+        var segundoItem = CriarItem(2);
+        segundoItem.IdProduto = -1;
+        segundoItem.Quantidade = -1;
+        segundoItem.ValorUnitario = -10.00;
+
+        var erros = _validator.ValidateCriacao(
+            1,
+            new DateTime(2026, 12, 10),
+            new List<ItemPedidoModel> { CriarItem(1), segundoItem });
+
+        Assert.Equal(new[] { "Selecione um produto." }, erros["ItensPedido[1].IdProduto"]);
+        Assert.Equal(new[] { "A quantidade deve ser maior que zero." }, erros["ItensPedido[1].Quantidade"]);
+        Assert.Equal(new[] { "O valor unitário deve ser maior que zero." }, erros["ItensPedido[1].ValorUnitario"]);
+    }
+
+    [Fact]
+    public void ValidateCriacao_DataPassadaOuExtrema_DeveSerAceita()
+    {
+        var itensPassado = new List<ItemPedidoModel> { CriarItem() };
+        var itensExtremos = new List<ItemPedidoModel> { CriarItem() };
+
+        var errosPassado = _validator.ValidateCriacao(1, new DateTime(2000, 1, 1), itensPassado);
+        var errosExtremos = _validator.ValidateCriacao(1, DateTime.MaxValue, itensExtremos);
+
+        Assert.False(errosPassado.HasErrors);
+        Assert.False(errosExtremos.HasErrors);
+    }
+
+    [Fact]
+    public void ValidateCriacao_ItemNulo_DeveLancarNullReferenceException()
+    {
+        var itens = new List<ItemPedidoModel> { null! };
+
+        Assert.Throws<NullReferenceException>(() =>
+            _validator.ValidateCriacao(1, new DateTime(2026, 12, 10), itens));
+    }
+
+    [Fact]
+    public void ValidateFechamento_QuantidadeNegativa_DeveSerAceita()
+    {
+        var erros = _validator.ValidateFechamento(-1);
+
+        Assert.False(erros.HasErrors);
+    }
+
+    [Fact]
+    public void ValidateEntrega_DataInvalida_DeveUsarMensagemCanonica()
+    {
+        var erros = _validator.ValidateEntrega(null);
+
+        Assert.Equal(new[] { "Informe uma data de entrega válida." }, erros["DataEntrega"]);
+    }
+
+    [Fact]
+    public void ValidateReabertura_MotivoLongo_DeveSerAceito()
+    {
+        var erros = _validator.ValidateReabertura(new string('A', 1000));
+
+        Assert.False(erros.HasErrors);
+    }
 }

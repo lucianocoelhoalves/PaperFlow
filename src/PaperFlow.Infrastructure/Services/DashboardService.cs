@@ -3,12 +3,14 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using PaperFlow.Models;
 using PaperFlow.Services.Enums;
+using PaperFlow.Validators;
 
 namespace PaperFlow.Services;
 
 public sealed class DashboardService : IDashboardService
 {
     private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("pt-BR");
+    private static readonly DashboardPeriodoValidator ValidadorPeriodo = new();
     private readonly IDbContextFactory<PaperFlowContext> _factory;
 
     public DashboardService(IDbContextFactory<PaperFlowContext> factory)
@@ -96,23 +98,15 @@ public sealed class DashboardService : IDashboardService
 
     private static DashboardIntervalo CriarIntervaloPersonalizado(DateTime? dataInicial, DateTime? dataFinal)
     {
-        if (!dataInicial.HasValue)
+        var erros = ValidadorPeriodo.Validate(DashboardPeriodo.Personalizado, dataInicial, dataFinal);
+        if (erros.HasErrors)
         {
-            throw new ArgumentException("Informe a data inicial do período personalizado.", nameof(dataInicial));
-        }
-
-        if (!dataFinal.HasValue)
-        {
-            throw new ArgumentException("Informe a data final do período personalizado.", nameof(dataFinal));
+            var erro = erros.First();
+            throw new ArgumentException(erro.Value.First(), erro.Key);
         }
 
         var inicio = dataInicial.Value.Date;
         var fim = dataFinal.Value.Date;
-        if (inicio > fim)
-        {
-            throw new ArgumentException("A data inicial não pode ser maior que a data final.", nameof(dataInicial));
-        }
-
         var formato = inicio.Year == fim.Year ? "dd/MM" : "dd/MM/yyyy";
         return new DashboardIntervalo
         {

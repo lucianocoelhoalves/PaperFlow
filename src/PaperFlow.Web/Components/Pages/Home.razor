@@ -3,9 +3,11 @@
 @using Microsoft.Extensions.Logging
 @using PaperFlow.Observability
 @using PaperFlow.Services.Enums
+@using PaperFlow.Validators
 @inject IApiClient Api
 @inject IAppNotificationService Notificacoes
 @inject ILogger<Home> Logger
+@inject DashboardPeriodoValidator ValidadorPeriodo
 
 <PageHeader Modulo="Geral" Titulo="Dashboard" Subtitulo="Indicadores reais de pedidos da Londripaper">
     <Acoes>
@@ -199,28 +201,17 @@ else
     private bool Atualizando { get; set; }
     private DateTime? UltimaAtualizacao { get; set; }
 
-    private bool IntervaloPersonalizadoValido =>
-        DataInicial.HasValue && DataFinal.HasValue && DataInicial.Value.Date <= DataFinal.Value.Date;
+    private ValidationErrors ErrosIntervalo =>
+        ValidadorPeriodo.Validate(Periodo, DataInicial, DataFinal);
 
-    private bool DataInicialInvalida =>
-        !DataInicial.HasValue || (DataFinal.HasValue && DataInicial.Value.Date > DataFinal.Value.Date);
+    private bool IntervaloPersonalizadoValido => !ErrosIntervalo.HasErrors;
 
-    private bool DataFinalInvalida => !DataFinal.HasValue;
+    private bool DataInicialInvalida => ErrosIntervalo.ContainsKey(DashboardPeriodoValidator.CampoDataInicial);
 
-    private string MensagemErroIntervalo
-    {
-        get
-        {
-            if (!DataInicial.HasValue || !DataFinal.HasValue)
-            {
-                return "Informe a data inicial e a data final.";
-            }
+    private bool DataFinalInvalida => ErrosIntervalo.ContainsKey(DashboardPeriodoValidator.CampoDataFinal);
 
-            return DataInicial.Value.Date > DataFinal.Value.Date
-                ? "A data inicial não pode ser maior que a data final."
-                : null;
-        }
-    }
+    private string MensagemErroIntervalo =>
+        DashboardPeriodoValidator.ObterPrimeiraMensagem(ErrosIntervalo);
 
     private IReadOnlyList<DashboardSerie> SeriesSelecionadas => PainelSelecionado switch
     {

@@ -91,9 +91,9 @@ public sealed class JobsAgendadosController : ControllerBase
             await _agendamentos.DispararAgoraAsync(id);
             return ApiResultExtensions.ToApiResult(ServiceResult.Ok("Execução solicitada com sucesso."));
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return ApiResultExtensions.ToApiResult(ServiceResult.Fail($"Não foi possível solicitar a execução: {ex.Message}"));
+            return ApiResultExtensions.ToApiResult(ServiceResult.Fail("Não foi possível solicitar a execução."));
         }
     }
 

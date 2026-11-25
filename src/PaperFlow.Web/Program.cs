@@ -101,6 +101,7 @@ builder.Services.AddScoped<EnderecoValidator>();
 builder.Services.AddScoped<PedidoValidator>();
 builder.Services.AddScoped<ItemPedidoValidator>();
 builder.Services.AddScoped<JobAgendadoValidator>();
+builder.Services.AddScoped<DashboardPeriodoValidator>();
 
 builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>(
