@@ -1,24 +1,24 @@
-using PaperFlow.Models;
+using PaperFlow.Services;
 
 namespace PaperFlow.Validators;
 
 public sealed class ItemPedidoValidator : ValidatorBase
 {
-    public ValidationErrors Validate(ItemPedidoModel item)
+    public ValidationErrors Validate(SalvarItemPedidoRequest item)
     {
         var errors = new ValidationErrors();
 
         MinValue(item.IdPedido, 1, nameof(item.IdPedido), "Pedido não informado.", errors);
-        ValidarCampos(item, errors);
+        ValidarCampos(item.IdProduto, item.Quantidade, item.ValorUnitario, errors);
 
         return errors;
     }
 
-    public ValidationErrors ValidateSemPedido(ItemPedidoModel item, IEnumerable<int> produtosJaAdicionados)
+    public ValidationErrors ValidateSemPedido(CriarPedidoItemRequest item, IEnumerable<int> produtosJaAdicionados)
     {
         var errors = new ValidationErrors();
 
-        ValidarCampos(item, errors);
+        ValidarCampos(item.IdProduto, item.Quantidade, item.ValorUnitario, errors);
 
         if (produtosJaAdicionados?.Contains(item.IdProduto) == true)
         {
@@ -30,10 +30,10 @@ public sealed class ItemPedidoValidator : ValidatorBase
         return errors;
     }
 
-    private static void ValidarCampos(ItemPedidoModel item, ValidationErrors errors)
+    private static void ValidarCampos(int idProduto, int quantidade, double valorUnitario, ValidationErrors errors)
     {
-        MinValue(item.IdProduto, 1, nameof(item.IdProduto), "Selecione um produto.", errors);
-        MinValue(item.Quantidade, 1, nameof(item.Quantidade), "A quantidade deve ser maior que zero.", errors);
-        MaiorQue(item.ValorUnitario, 0d, nameof(item.ValorUnitario), "O valor unitário deve ser maior que zero.", errors);
+        MinValue(idProduto, 1, nameof(CriarPedidoItemRequest.IdProduto), "Selecione um produto.", errors);
+        MinValue(quantidade, 1, nameof(CriarPedidoItemRequest.Quantidade), "A quantidade deve ser maior que zero.", errors);
+        MaiorQue(valorUnitario, 0d, nameof(CriarPedidoItemRequest.ValorUnitario), "O valor unitário deve ser maior que zero.", errors);
     }
 }

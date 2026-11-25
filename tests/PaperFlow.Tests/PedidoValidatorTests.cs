@@ -1,5 +1,5 @@
 ﻿
-using PaperFlow.Models;
+using PaperFlow.Services;
 using PaperFlow.Validators;
 
 namespace PaperFlow.Tests;
@@ -8,11 +8,10 @@ public class PedidoValidatorTests
 {
     private readonly PedidoValidator _validator = new();
 
-    private static ItemPedidoModel CriarItem(int idProduto = 1)
+    private static CriarPedidoItemRequest CriarItem(int idProduto = 1)
     {
-        return new ItemPedidoModel
+        return new CriarPedidoItemRequest
         {
-            IdPedido = 1,
             IdProduto = idProduto,
             Quantidade = 2,
             ValorUnitario = 10.00
@@ -22,7 +21,7 @@ public class PedidoValidatorTests
     [Fact]
     public void ValidateCriacao_DadosValidos_NaoDeveRetornarErros()
     {
-        var itens = new List<ItemPedidoModel> { CriarItem() };
+        var itens = new List<CriarPedidoItemRequest> { CriarItem() };
 
         var erros = _validator.ValidateCriacao(
             1, new DateTime(2026, 12, 10), itens);
@@ -35,7 +34,7 @@ public class PedidoValidatorTests
     [InlineData(-1)]
     public void ValidateCriacao_ClienteInvalido_DeveRetornarErro(int clienteId)
     {
-        var itens = new List<ItemPedidoModel> { CriarItem() };
+        var itens = new List<CriarPedidoItemRequest> { CriarItem() };
 
         var erros = _validator.ValidateCriacao(
             clienteId, new DateTime(2026, 12, 10), itens);
@@ -48,7 +47,7 @@ public class PedidoValidatorTests
     [InlineData("default")]
     public void ValidateCriacao_PrevisaoInvalida_DeveRetornarErro(string? data)
     {
-        var itens = new List<ItemPedidoModel> { CriarItem() };
+        var itens = new List<CriarPedidoItemRequest> { CriarItem() };
         DateTime? previsao = data == "default" ? default(DateTime) : null;
 
         var erros = _validator.ValidateCriacao(1, previsao, itens);
@@ -60,7 +59,7 @@ public class PedidoValidatorTests
     public void ValidateCriacao_SemItens_DeveRetornarErro()
     {
         var erros = _validator.ValidateCriacao(
-            1, new DateTime(2026, 12, 10), new List<ItemPedidoModel>());
+            1, new DateTime(2026, 12, 10), new List<CriarPedidoItemRequest>());
 
         Assert.Contains("ItensPedido", erros.Keys);
         Assert.Contains(
@@ -80,7 +79,7 @@ public class PedidoValidatorTests
     [Fact]
     public void ValidateCriacao_ProdutosDuplicados_DeveRetornarErro()
     {
-        var itens = new List<ItemPedidoModel>
+        var itens = new List<CriarPedidoItemRequest>
         {
             CriarItem(1),
             CriarItem(1)
@@ -98,7 +97,7 @@ public class PedidoValidatorTests
     [Fact]
     public void ValidateCriacao_ProdutoInvalido_DeveIdentificarIndiceDoItem()
     {
-        var itens = new List<ItemPedidoModel> { CriarItem(0) };
+        var itens = new List<CriarPedidoItemRequest> { CriarItem(0) };
 
         var erros = _validator.ValidateCriacao(
             1, new DateTime(2026, 12, 10), itens);
@@ -114,7 +113,7 @@ public class PedidoValidatorTests
 
         var erros = _validator.ValidateCriacao(
             1, new DateTime(2026, 12, 10),
-            new List<ItemPedidoModel> { item });
+            new List<CriarPedidoItemRequest> { item });
 
         Assert.Contains("ItensPedido[0].Quantidade", erros.Keys);
     }
@@ -127,7 +126,7 @@ public class PedidoValidatorTests
 
         var erros = _validator.ValidateCriacao(
             1, new DateTime(2026, 12, 10),
-            new List<ItemPedidoModel> { item });
+            new List<CriarPedidoItemRequest> { item });
 
         Assert.Contains("ItensPedido[0].ValorUnitario", erros.Keys);
     }
@@ -238,7 +237,7 @@ public class PedidoValidatorTests
     public void ValidateCriacao_ClienteInvalido_DeveUsarMensagemCanonica()
     {
         var erros = _validator.ValidateCriacao(
-            0, new DateTime(2026, 12, 10), new List<ItemPedidoModel> { CriarItem() });
+            0, new DateTime(2026, 12, 10), new List<CriarPedidoItemRequest> { CriarItem() });
 
         Assert.Equal(new[] { "Selecione o cliente para criar o pedido." }, erros["ClienteId"]);
     }
@@ -247,7 +246,7 @@ public class PedidoValidatorTests
     public void ValidateCriacao_PrevisaoInvalida_DeveUsarMensagemCanonica()
     {
         var erros = _validator.ValidateCriacao(
-            1, null, new List<ItemPedidoModel> { CriarItem() });
+            1, null, new List<CriarPedidoItemRequest> { CriarItem() });
 
         Assert.Equal(
             new[] { "Informe uma data de previsão de entrega válida." },
@@ -265,7 +264,7 @@ public class PedidoValidatorTests
         var erros = _validator.ValidateCriacao(
             1,
             new DateTime(2026, 12, 10),
-            new List<ItemPedidoModel> { CriarItem(1), segundoItem });
+            new List<CriarPedidoItemRequest> { CriarItem(1), segundoItem });
 
         Assert.Equal(new[] { "Selecione um produto." }, erros["ItensPedido[1].IdProduto"]);
         Assert.Equal(new[] { "A quantidade deve ser maior que zero." }, erros["ItensPedido[1].Quantidade"]);
@@ -275,8 +274,8 @@ public class PedidoValidatorTests
     [Fact]
     public void ValidateCriacao_DataPassadaOuExtrema_DeveSerAceita()
     {
-        var itensPassado = new List<ItemPedidoModel> { CriarItem() };
-        var itensExtremos = new List<ItemPedidoModel> { CriarItem() };
+        var itensPassado = new List<CriarPedidoItemRequest> { CriarItem() };
+        var itensExtremos = new List<CriarPedidoItemRequest> { CriarItem() };
 
         var errosPassado = _validator.ValidateCriacao(1, new DateTime(2000, 1, 1), itensPassado);
         var errosExtremos = _validator.ValidateCriacao(1, DateTime.MaxValue, itensExtremos);
@@ -288,7 +287,7 @@ public class PedidoValidatorTests
     [Fact]
     public void ValidateCriacao_ItemNulo_DeveLancarNullReferenceException()
     {
-        var itens = new List<ItemPedidoModel> { null! };
+        var itens = new List<CriarPedidoItemRequest> { null! };
 
         Assert.Throws<NullReferenceException>(() =>
             _validator.ValidateCriacao(1, new DateTime(2026, 12, 10), itens));

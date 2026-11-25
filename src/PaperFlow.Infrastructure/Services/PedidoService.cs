@@ -56,10 +56,10 @@ public sealed class PedidoService : IPedidoService
     }
 
     public Task<ServiceResult<PedidoModel>> CriarOuObterAbertoAsync(int clienteId, DateTime? dataPrevisaoEntrega) =>
-        CriarOuObterAbertoAsync(clienteId, dataPrevisaoEntrega, Array.Empty<ItemPedidoModel>());
+        CriarOuObterAbertoAsync(clienteId, dataPrevisaoEntrega, Array.Empty<CriarPedidoItemRequest>());
 
     public async Task<ServiceResult<PedidoModel>> CriarOuObterAbertoAsync(
-        int clienteId, DateTime? dataPrevisaoEntrega, IReadOnlyList<ItemPedidoModel> itens)
+        int clienteId, DateTime? dataPrevisaoEntrega, IReadOnlyList<CriarPedidoItemRequest> itens)
     {
         var erros = _validator.ValidateCriacao(clienteId, dataPrevisaoEntrega, itens);
         if (erros.HasErrors)

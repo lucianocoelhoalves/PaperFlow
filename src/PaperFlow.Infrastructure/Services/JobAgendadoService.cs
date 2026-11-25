@@ -7,7 +7,7 @@ using PaperFlow.Validators;
 
 namespace PaperFlow.Services;
 
-public sealed class JobAgendadoService : IJobAgendadoService
+public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsulta
 {
     private const string MensagemFalhaSincronizacao =
         "Os dados do job foram salvos, mas a sincronização do agendamento falhou. " +
@@ -16,6 +16,7 @@ public sealed class JobAgendadoService : IJobAgendadoService
     private readonly IDbContextFactory<PaperFlowContext> _factory;
     private readonly JobAgendadoValidator _validator;
     private readonly IJobSchedulerService _scheduler;
+    private readonly IJobSchedulerConsulta _consulta;
     private readonly JobSchedulerSerialization _serializacao;
     private readonly ILogger<JobAgendadoService> _logger;
 
@@ -23,12 +24,14 @@ public sealed class JobAgendadoService : IJobAgendadoService
         IDbContextFactory<PaperFlowContext> factory,
         JobAgendadoValidator validator,
         IJobSchedulerService scheduler,
+        IJobSchedulerConsulta consulta,
         JobSchedulerSerialization serializacao,
         ILogger<JobAgendadoService> logger)
     {
         _factory = factory;
         _validator = validator;
         _scheduler = scheduler;
+        _consulta = consulta;
         _serializacao = serializacao;
         _logger = logger;
     }
@@ -67,7 +70,7 @@ public sealed class JobAgendadoService : IJobAgendadoService
             .Distinct()
             .ToHashSetAsync();
 
-        var agendamentos = await _scheduler.ObterAgendamentosAsync(ids);
+        var agendamentos = await _consulta.ObterAgendamentosAsync(ids);
 
         foreach (var job in jobs)
         {
@@ -257,7 +260,7 @@ public sealed class JobAgendadoService : IJobAgendadoService
         var hoje = PaperFlowTime.Now.Date;
         var limite = hoje.AddDays(-7);
         var ids = await context.JobsAgendados.Select(job => job.IdJobAgendado).ToListAsync();
-        var agendamentos = await _scheduler.ObterAgendamentosAsync(ids);
+        var agendamentos = await _consulta.ObterAgendamentosAsync(ids);
 
         return new JobPainelModel
         {

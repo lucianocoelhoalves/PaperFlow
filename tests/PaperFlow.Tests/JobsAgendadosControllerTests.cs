@@ -1,7 +1,8 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using PaperFlow.Controllers.Api;
 using PaperFlow.Models;
 using PaperFlow.Services;
-using PaperFlow.Services.Enums;
 
 namespace PaperFlow.Tests;
 
@@ -10,7 +11,7 @@ public class JobsAgendadosControllerTests
     [Fact]
     public async Task Executar_QuandoDispararFalha_DeveRetornarFalhaSemDetalhesDaExcecao()
     {
-        var agendamentos = new JobSchedulerFalso(new InvalidOperationException("senha-secreta"));
+        var agendamentos = new JobSchedulerDispatchFalso(new InvalidOperationException("senha-secreta"));
         var controller = CriarController(agendamentos);
 
         var resultado = await controller.Executar(7);
@@ -26,7 +27,7 @@ public class JobsAgendadosControllerTests
     [Fact]
     public async Task Executar_QuandoDispararSucesso_DeveRetornarSucesso()
     {
-        var agendamentos = new JobSchedulerFalso(null);
+        var agendamentos = new JobSchedulerDispatchFalso(null);
         var controller = CriarController(agendamentos);
 
         var resultado = await controller.Executar(11);
@@ -38,8 +39,57 @@ public class JobsAgendadosControllerTests
         Assert.Equal(11, agendamentos.UltimoId);
     }
 
-    private static JobsAgendadosController CriarController(IJobSchedulerService agendamentos) =>
-        new(new JobAgendadoServiceFalso(), new JobExecucaoServiceFalso(), agendamentos);
+    [Fact]
+    public async Task Execucoes_DeveUtilizarInterfaceDeConsulta()
+    {
+        var execucoes = new JobExecucaoConsultaFalso();
+        var controller = CriarController(new JobSchedulerDispatchFalso(null), execucoes);
+
+        var resultado = await controller.Execucoes(17);
+
+        Assert.Equal(17, execucoes.UltimoId);
+        var ok = Assert.IsType<OkObjectResult>(resultado.Result);
+        Assert.Same(execucoes.Execucoes, ok.Value);
+    }
+
+    [Fact]
+    public void Construtor_DeveDependerDaConsultaDeExecucao()
+    {
+        var parametros = typeof(JobsAgendadosController).GetConstructors().Single().GetParameters();
+
+        Assert.Equal(typeof(IJobExecucaoConsulta), parametros[1].ParameterType);
+    }
+
+    [Fact]
+    public void Construtor_DeveDependerExclusivamenteDaInterfaceDeDispatch()
+    {
+        var parametros = typeof(JobsAgendadosController).GetConstructors().Single().GetParameters();
+
+        Assert.Equal(typeof(IJobSchedulerDispatch), parametros[2].ParameterType);
+        Assert.DoesNotContain(parametros, parametro => parametro.ParameterType == typeof(IJobSchedulerService));
+    }
+
+    [Fact]
+    public void Executar_DeveManterRotaEEnvelope()
+    {
+        var metodo = typeof(JobsAgendadosController).GetMethod(nameof(JobsAgendadosController.Executar))!;
+        var rota = (HttpPostAttribute)Assert.Single(
+            metodo.GetCustomAttributes(typeof(HttpPostAttribute), inherit: false));
+        var rotaControlador = (RouteAttribute)Assert.Single(
+            typeof(JobsAgendadosController).GetCustomAttributes(typeof(RouteAttribute), inherit: false));
+        var resposta = (ProducesResponseTypeAttribute)Assert.Single(
+            metodo.GetCustomAttributes(typeof(ProducesResponseTypeAttribute), inherit: false));
+
+        Assert.Equal("{id:int}/executar", rota.Template);
+        Assert.Equal("api/jobsagendados", rotaControlador.Template);
+        Assert.Equal(typeof(ApiResult), resposta.Type);
+        Assert.Equal(StatusCodes.Status200OK, resposta.StatusCode);
+    }
+
+    private static JobsAgendadosController CriarController(
+        IJobSchedulerDispatch agendamentos,
+        IJobExecucaoConsulta? execucoes = null) =>
+        new(new JobAgendadoServiceFalso(), execucoes ?? new JobExecucaoConsultaFalso(), agendamentos);
 
     private sealed class JobAgendadoServiceFalso : IJobAgendadoService
     {
@@ -61,56 +111,28 @@ public class JobsAgendadosControllerTests
         public Task<JobPainelModel> ObterPainelAsync() => Task.FromResult(new JobPainelModel());
     }
 
-    private sealed class JobExecucaoServiceFalso : IJobExecucaoService
+    private sealed class JobExecucaoConsultaFalso : IJobExecucaoConsulta
     {
-        public Task<ServiceResult<JobExecucaoModel>> IniciarAsync(
-            int idJobAgendado,
-            DateTime dataReferencia,
-            JobAgendadoOrigem origem,
-            string jobTrigger) =>
-            Task.FromResult(ServiceResult<JobExecucaoModel>.Fail("Não implementado."));
+        public IReadOnlyList<JobExecucaoModel> Execucoes { get; init; } = Array.Empty<JobExecucaoModel>();
 
-        public Task<ServiceResult> ConcluirAsync(int idJobExecucao, JobExecucaoConclusao conclusao) =>
-            Task.FromResult(ServiceResult.Fail("Não implementado."));
+        public int? UltimoId { get; private set; }
 
-        public Task<ServiceResult> FalharAsync(int idJobExecucao, string motivo) =>
-            Task.FromResult(ServiceResult.Fail("Não implementado."));
-
-        public Task<ServiceResult> FalharAsync(int idJobExecucao, JobExecucaoResultado resultado) =>
-            Task.FromResult(ServiceResult.Fail("Não implementado."));
-
-        public Task<ServiceResult> CancelarAsync(int idJobExecucao) =>
-            Task.FromResult(ServiceResult.Fail("Não implementado."));
-
-        public Task<ServiceResult> RegistrarEmailAsync(
-            int idJobExecucao,
-            string destinatario,
-            string assunto,
-            JobEmailStatus status,
-            string erro) =>
-            Task.FromResult(ServiceResult.Fail("Não implementado."));
-
-        public Task<IReadOnlyList<JobExecucaoModel>> ListarAsync(int idJobAgendado) =>
-            Task.FromResult<IReadOnlyList<JobExecucaoModel>>(Array.Empty<JobExecucaoModel>());
-
-        public Task RecuperarExecucoesInterrompidasAsync() => Task.CompletedTask;
+        public Task<IReadOnlyList<JobExecucaoModel>> ListarAsync(int jobAgendadoId)
+        {
+            UltimoId = jobAgendadoId;
+            return Task.FromResult(Execucoes);
+        }
     }
 
-    private sealed class JobSchedulerFalso : IJobSchedulerService
+    private sealed class JobSchedulerDispatchFalso : IJobSchedulerDispatch
     {
         private readonly Exception? _falha;
 
-        public JobSchedulerFalso(Exception? falha) => _falha = falha;
+        public JobSchedulerDispatchFalso(Exception? falha) => _falha = falha;
 
         public int ChamadasDisparar { get; private set; }
 
         public int UltimoId { get; private set; }
-
-        public Task SincronizarTodosAsync() => Task.CompletedTask;
-
-        public Task SincronizarAsync(JobAgendadoModel job) => Task.CompletedTask;
-
-        public Task RemoverAsync(int idJobAgendado) => Task.CompletedTask;
 
         public Task DispararAgoraAsync(int idJobAgendado)
         {
@@ -118,15 +140,5 @@ public class JobsAgendadosControllerTests
             UltimoId = idJobAgendado;
             return _falha == null ? Task.CompletedTask : Task.FromException(_falha);
         }
-
-        public Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids) =>
-            Task.FromResult<IReadOnlyDictionary<int, JobAgendamentoInfo>>(
-                new Dictionary<int, JobAgendamentoInfo>());
-
-        public Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new JobSchedulerDiagnostico());
-
-        public Task<JobSchedulerReparo> RepararAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(new JobSchedulerReparo());
     }
 }

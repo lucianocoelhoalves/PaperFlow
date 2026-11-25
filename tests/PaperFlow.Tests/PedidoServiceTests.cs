@@ -35,7 +35,7 @@ public class PedidoServiceTests : IAsyncLifetime
             DataNascimento = new DateTime(1990, 1, 1)
         };
 
-    private static ItemPedidoModel NovoItemCriacao(
+    private static CriarPedidoItemRequest NovoItemCriacao(
         int produtoId,
         int quantidade = 1,
         double valorUnitario = 10) =>
@@ -378,7 +378,7 @@ public class PedidoServiceTests : IAsyncLifetime
         var resultado = await _service.CriarOuObterAbertoAsync(
             clienteId,
             Previsao(),
-            Array.Empty<ItemPedidoModel>());
+            Array.Empty<CriarPedidoItemRequest>());
 
         Assert.False(resultado.Success);
         Assert.Equal(new[] { "Adicione pelo menos um item ao pedido." }, resultado.Errors["ItensPedido"]);

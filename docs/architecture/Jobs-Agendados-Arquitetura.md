@@ -313,7 +313,7 @@ Todos os caminhos são relativos à raiz do repositório. "Não identificado" in
 5. **[C]** `JobTrigger` gravado = `context.Trigger?.Key?.ToString() ?? context.FireInstanceId` (`:39`).
 6. **[C]** `IJobExecucaoService.IniciarAsync` cria o registro com `Status=Executando` e deduplica por `(IdJobAgendado, DataReferencia)` nos status `Executando`/`Concluido` (`:13-65`). Se falhar, o job retorna sem processar.
 7. **[C]** O job valida existência e tipo; gera relatório com janela de 1 dia (diária/semanal) ou `IntervaloMinutos` (intervalo); respeita `EnviarSemMovimentacao`; envia e-mail; registra e-mail; conclui ou falha (`:49-111`).
-8. **[C]** Exceções são capturadas e gravadas em `ErroDetalhes` via `FalharAsync(ex.ToString())`; **não são relançadas** (`:108-111`). **[I]** Para o Quartz, a execução termina sem exceção, portanto não há retry/misfire por falha de negócio.
+8. **[C]** Exceções são capturadas e classificadas em `JobExecucaoResultado`; a mensagem segura é gravada em `Resultado` via `FalharAsync(id, resultado)`; **não são relançadas** (`:108-111`). **[I]** Para o Quartz, a execução termina sem exceção, portanto não há retry/misfire por falha de negócio.
 
 **Concorrência e duplicidade:** `[DisallowConcurrentExecution]` + `.DisallowConcurrentExecution()` impedem execuções simultâneas do mesmo `JobKey` **[I]**; índices únicos parciais em `JobExecucao` (`Status=1` e `Status=2`) bloqueiam duplicidade lógica por referência ao minuto. Status `Falhou` não é coberto por índice único, então retries na mesma referência são permitidos.
 
@@ -494,7 +494,7 @@ Todos os caminhos são relativos à raiz do repositório. "Não identificado" in
 | Corpo | HTML pt-BR gerado por `RelatorioMovimentoHtmlRenderer` com KPIs, totais por cliente/produto e detalhes; escape `WebUtility.HtmlEncode` |
 | Janela do relatório | diária/semanal: `[referência.Date - 1 dia, referência.Date)`; intervalo: `[referência - periodo, referência)` (`RelatorioMovimentoService.cs:18-35`) |
 | Sem movimentação | se `EnviarSemMovimentacao=false`, conclui sem envio (`:70-77`); se `true`, envia relatório zerado |
-| Tratamento de falhas | `SmtpEmailService` retorna `ServiceResult.Fail("Não foi possível enviar o e-mail: {ex.Message}")`; job registra `JobExecucaoEmail.Status=Falhou` e chama `FalharAsync("Falha no envio de e-mail: ...")` |
+| Tratamento de falhas | `SmtpEmailService` retorna `ServiceResult.Fail("Não foi possível enviar o e-mail: {ex.Message}")`; job registra `JobExecucaoEmail.Status=Falhou` e chama `FalharAsync` com `JobExecucaoResultado` da categoria `Email` |
 | Registro do resultado | `RegistrarEmailAsync` grava destinatário/assunto/status/erro/`EnviadoEm` e marca `EnviouEmail=true` quando enviado |
 
 **Separação de responsabilidades:** o job decide *quando*, *para quem* e *o que* enviar; `SmtpEmailService` apenas transporta a mensagem e devolve um `ServiceResult`. O renderer e o serviço de relatório não conhecem SMTP. **[I]** Retornos de `RegistrarEmailAsync` são ignorados no job; falha de gravação da trilha de e-mail é silenciosa.
@@ -520,7 +520,7 @@ Todos os caminhos são relativos à raiz do repositório. "Não identificado" in
 | Health | `/health` com `Predicate = _ => false` (sempre saudável); `/health/ready` com `DatabaseHealthCheck` (tag `ready`, 5 s) — `Program.cs:117-136` |
 | Banco indisponível | Sem tratamento específico nos serviços de jobs; exceções propagam para API (`GlobalExceptionHandler`) ou impedem startup. `/health/ready` fica `Unhealthy` → 503 **[C/I]** |
 | SMTP indisponível | `ServiceResult.Fail`, `JobExecucaoEmail.Status=Falhou`, `JobExecucao.Status=Falhou`; job não relança **[C]** |
-| Exceções no job | `catch (Exception ex)` → `FalharAsync(ex.ToString())`; sem telemetria estruturada **[C]** |
+| Exceções no job | `catch (Exception ex)` → `FalharAsync` com `JobExecucaoResultado` classificado; sem telemetria estruturada **[C]** |
 | Sincronização Quartz falha | engolida em `JobAgendadoService.SincronizarAsync`, mensagem de sucesso com aviso; repetição apenas no próximo boot **[C]** |
 | `RegistrarEmailAsync` falha | retorno ignorado pelo job **[C]** |
 | Recuperação de órfãs | `RecuperarExecucoesInterrompidasAsync` no startup, limiar 1 hora **[C]** |
@@ -575,7 +575,7 @@ Botão "Executar agora" → `POST .../executar` → `DispararAgoraAsync` → `Ad
 `ConcluirAsync`: `Status=Concluido`, `FinalizadoEm`, `DuracaoSegundos`, contadores, valor, `EnviouEmail`, `Resultado` (até 1000), `ErroDetalhes=null` → histórico mostra badge "Concluído".
 
 ### 19.8 Execução com falha
-`FalharAsync`: `Status=Falhou`, `FinalizadoEm`, `DuracaoSegundos`, `ErroDetalhes` (até 4000), `Resultado="A execução falhou."`; falhas de SMTP também geram linha em `JobExecucaoEmail` com `Status=Falhou`. Exceções inesperadas no job usam `ex.ToString()`.
+`FalharAsync`: `Status=Falhou`, `FinalizadoEm`, `DuracaoSegundos`, `ErroDetalhes` (até 4000), `Resultado="A execução falhou."`; falhas de SMTP também geram linha em `JobExecucaoEmail` com `Status=Falhou`. Exceções inesperadas no job são classificadas em `JobExecucaoResultado`.
 
 ### 19.9 Consulta do histórico
 "Ver histórico" → `JobExecucoesDialog` → `GET .../execucoes` → `ListarAsync` (com `Emails`, ordenado) → DataGrid com filtro/ordenação/paginação locais e erro rolável.
@@ -755,10 +755,8 @@ classDiagram
         <<interface>>
         +IniciarAsync()
         +ConcluirAsync()
-        +FalharAsync()
+        +FalharAsync(resultado)
         +RegistrarEmailAsync()
-        +ListarAsync()
-        +RecuperarExecucoesInterrompidasAsync()
     }
     class QuartzJobSchedulerService {
         -IScheduler scheduler
@@ -869,7 +867,7 @@ sequenceDiagram
     alt envio com sucesso
         JOB->>EXE: ConcluirAsync metricas e resultado
     else envio falhou ou excecao
-        JOB->>EXE: FalharAsync motivo
+        JOB->>EXE: FalharAsync resultado
     end
     EXE->>DB: SaveChangesAsync
 ```
@@ -936,7 +934,7 @@ sequenceDiagram
     alt sucesso
         JOB->>EXE: ConcluirAsync
     else falha
-        JOB->>EXE: FalharAsync com mensagem do SMTP
+        JOB->>EXE: FalharAsync com resultado classificado
     end
 ```
 

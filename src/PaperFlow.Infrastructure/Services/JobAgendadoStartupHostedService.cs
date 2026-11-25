@@ -26,8 +26,8 @@ public sealed class JobAgendadoStartupHostedService : IHostedService
         try
         {
             using var escopo = _escopo.CreateScope();
-            var agendamentos = escopo.ServiceProvider.GetRequiredService<IJobSchedulerService>();
-            var execucoes = escopo.ServiceProvider.GetRequiredService<IJobExecucaoService>();
+            var agendamentos = escopo.ServiceProvider.GetRequiredService<IJobSchedulerManutencao>();
+            var execucoes = escopo.ServiceProvider.GetRequiredService<IJobExecucaoRecuperacao>();
 
             var reparo = await agendamentos.RepararAsync(cancellationToken);
             RegistrarResultado(reparo);

@@ -74,12 +74,23 @@ builder.Services.AddScoped<IApiClient, ApiClient>();
 builder.Services.AddScoped<IViaCepService, ViaCepService>();
 
 builder.Services.AddSingleton<JobSchedulerSerialization>();
-builder.Services.AddScoped<IJobAgendadoService, JobAgendadoService>();
-builder.Services.AddScoped<IJobExecucaoService, JobExecucaoService>();
+builder.Services.AddScoped<JobAgendadoService>();
+builder.Services.AddScoped<IJobAgendadoService>(provider => provider.GetRequiredService<JobAgendadoService>());
+builder.Services.AddScoped<IJobAgendadoConsulta>(provider => provider.GetRequiredService<JobAgendadoService>());
+builder.Services.AddScoped<JobExecucaoService>();
+builder.Services.AddScoped<IJobExecucaoService>(provider => provider.GetRequiredService<JobExecucaoService>());
+builder.Services.AddScoped<IJobExecucaoConsulta>(provider => provider.GetRequiredService<JobExecucaoService>());
+builder.Services.AddScoped<IJobExecucaoRecuperacao>(provider => provider.GetRequiredService<JobExecucaoService>());
 builder.Services.AddScoped<IRelatorioMovimentoService, RelatorioMovimentoService>();
 builder.Services.AddScoped<IRelatorioMovimentoHtmlRenderer, RelatorioMovimentoHtmlRenderer>();
 builder.Services.AddScoped<IEmailService, SmtpEmailService>();
-builder.Services.AddSingleton<IJobSchedulerService, QuartzJobSchedulerService>();
+builder.Services.AddScoped<MovimentoPedidosWorkflowService>();
+builder.Services.AddScoped<IMovimentoPedidosWorkflowService>(provider => provider.GetRequiredService<MovimentoPedidosWorkflowService>());
+builder.Services.AddSingleton<QuartzJobSchedulerService>();
+builder.Services.AddSingleton<IJobSchedulerService>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
+builder.Services.AddSingleton<IJobSchedulerConsulta>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
+builder.Services.AddSingleton<IJobSchedulerDispatch>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
+builder.Services.AddSingleton<IJobSchedulerManutencao>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
 builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection(EmailOptions.SectionName));
 
 builder.Services.AddQuartz(quartz =>

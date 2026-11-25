@@ -15,6 +15,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
 
     private SqliteTestDatabase _database = null!;
     private SchedulerFalso _scheduler = null!;
+    private SchedulerConsultaFalso _consulta = null!;
     private JobSchedulerSerialization _serializacao = null!;
     private TestLogger<JobAgendadoService> _logger = null!;
     private JobAgendadoService _service = null!;
@@ -23,6 +24,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     {
         _database = new SqliteTestDatabase();
         _scheduler = new SchedulerFalso();
+        _consulta = new SchedulerConsultaFalso();
         _serializacao = new JobSchedulerSerialization();
         _logger = new TestLogger<JobAgendadoService>();
         _service = CriarServico(_database.Factory);
@@ -46,7 +48,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     };
 
     private JobAgendadoService CriarServico(IDbContextFactory<PaperFlowContext> factory) =>
-        new(factory, new JobAgendadoValidator(), _scheduler, _serializacao, _logger);
+        new(factory, new JobAgendadoValidator(), _scheduler, _consulta, _serializacao, _logger);
 
     private async Task<List<JobAgendadoModel>> ListarJobsAsync()
     {
@@ -60,6 +62,14 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             .Where(entry => entry.Level == LogLevel.Error)
             .ToList();
         return Assert.Single(erros);
+    }
+
+    [Fact]
+    public void Construtor_DeveReceberInterfaceDeConsultaDoScheduler()
+    {
+        var parametros = typeof(JobAgendadoService).GetConstructors().Single().GetParameters();
+
+        Assert.Equal(typeof(IJobSchedulerConsulta), parametros[3].ParameterType);
     }
 
     [Fact]
@@ -351,6 +361,18 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ListarAsync_DeveConsultarAgendamentosPelaInterfaceDeConsulta()
+    {
+        await _service.SalvarAsync(NovoJob(), inclusao: true);
+        var job = Assert.Single(await ListarJobsAsync());
+
+        var lista = await _service.ListarAsync();
+
+        Assert.Equal("Agendado", Assert.Single(lista).Estado);
+        Assert.Equal(new[] { job.IdJobAgendado }, _consulta.UltimosIds);
+    }
+
+    [Fact]
     public async Task ListarAsync_ComExecucaoEmAndamento_DeveIndicarEmExecucaoAteConcluir()
     {
         await _service.SalvarAsync(NovoJob(), inclusao: true);
@@ -430,6 +452,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             new FabricaPersistenciaEspiao(_database.Options, () => ordem.Add("Banco")),
             new JobAgendadoValidator(),
             _scheduler,
+            _consulta,
             _serializacao,
             new TestLogger<JobAgendadoService>());
 
@@ -451,6 +474,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             new FabricaPersistenciaEspiao(_database.Options, () => persistencias++),
             new JobAgendadoValidator(),
             _scheduler,
+            _consulta,
             _serializacao,
             new TestLogger<JobAgendadoService>());
         _scheduler.FalharRemocao = true;
@@ -474,6 +498,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             new FabricaPersistenciaFalha(_database.Options),
             new JobAgendadoValidator(),
             _scheduler,
+            _consulta,
             _serializacao,
             new TestLogger<JobAgendadoService>());
 
@@ -581,9 +606,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
         public Task DispararAgoraAsync(int idJobAgendado) => Task.CompletedTask;
 
         public Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids) =>
-            Task.FromResult<IReadOnlyDictionary<int, JobAgendamentoInfo>>(ids.ToDictionary(
-                id => id,
-                id => new JobAgendamentoInfo { IdJobAgendado = id, Estado = "Agendado", PossuiTrigger = true }));
+            Task.FromException<IReadOnlyDictionary<int, JobAgendamentoInfo>>(new NotSupportedException());
 
         public Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(new JobSchedulerDiagnostico());
@@ -599,6 +622,20 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             using var posse = await Serializacao.EnterAsync(cancellationToken);
             Reparos++;
             return new JobSchedulerReparo();
+        }
+    }
+
+    private sealed class SchedulerConsultaFalso : IJobSchedulerConsulta
+    {
+        public List<int> UltimosIds { get; } = new();
+
+        public Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids)
+        {
+            UltimosIds.Clear();
+            UltimosIds.AddRange(ids);
+            return Task.FromResult<IReadOnlyDictionary<int, JobAgendamentoInfo>>(ids.ToDictionary(
+                id => id,
+                id => new JobAgendamentoInfo { IdJobAgendado = id, Estado = "Agendado", PossuiTrigger = true }));
         }
     }
 

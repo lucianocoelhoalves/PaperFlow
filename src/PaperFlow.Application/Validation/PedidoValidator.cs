@@ -1,10 +1,10 @@
-using PaperFlow.Models;
+using PaperFlow.Services;
 
 namespace PaperFlow.Validators;
 
 public sealed class PedidoValidator : ValidatorBase
 {
-    public ValidationErrors ValidateCriacao(int clienteId, DateTime? dataPrevisaoEntrega, IReadOnlyList<ItemPedidoModel> itens)
+    public ValidationErrors ValidateCriacao(int clienteId, DateTime? dataPrevisaoEntrega, IReadOnlyList<CriarPedidoItemRequest> itens)
     {
         var errors = new ValidationErrors();
 
@@ -30,7 +30,7 @@ public sealed class PedidoValidator : ValidatorBase
         }
     }
 
-    private static void ValidarItens(IReadOnlyList<ItemPedidoModel> itens, ValidationErrors errors)
+    private static void ValidarItens(IReadOnlyList<CriarPedidoItemRequest> itens, ValidationErrors errors)
     {
         if (itens == null || itens.Count == 0)
         {

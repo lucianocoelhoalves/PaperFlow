@@ -28,7 +28,7 @@ public sealed class ItensPedidoController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<ApiResult> Salvar([FromBody] ItemPedidoModel item) =>
+    public async Task<ApiResult> Salvar([FromBody] SalvarItemPedidoRequest item) =>
         (await _servico.SalvarAsync(item)).ToApiResult();
 
     [HttpDelete("{pedidoId:int}/{produtoId:int}")]

@@ -7,7 +7,7 @@ using PaperFlow.Services.Enums;
 
 namespace PaperFlow.Services;
 
-public sealed class JobExecucaoService : IJobExecucaoService
+public sealed class JobExecucaoService : IJobExecucaoService, IJobExecucaoConsulta, IJobExecucaoRecuperacao
 {
     private static readonly JobExecucaoResultado ResultadoIniciado = new(
         JobExecucaoResultadoCategoria.Sucesso,
@@ -156,9 +156,6 @@ public sealed class JobExecucaoService : IJobExecucaoService
         }
     }
 
-    public Task<ServiceResult> FalharAsync(int idJobExecucao, string motivo) =>
-        FalharAsync(idJobExecucao, ResultadoFalhaGenerica);
-
     public async Task<ServiceResult> FalharAsync(int idJobExecucao, JobExecucaoResultado resultado)
     {
         await using var context = await _factory.CreateDbContextAsync();
@@ -302,13 +299,13 @@ public sealed class JobExecucaoService : IJobExecucaoService
         }
     }
 
-    public async Task<IReadOnlyList<JobExecucaoModel>> ListarAsync(int idJobAgendado)
+    public async Task<IReadOnlyList<JobExecucaoModel>> ListarAsync(int jobAgendadoId)
     {
         await using var context = await _factory.CreateDbContextAsync();
         return await context.JobExecucoes
             .AsNoTracking()
             .Include(execucao => execucao.Emails)
-            .Where(execucao => execucao.IdJobAgendado == idJobAgendado)
+            .Where(execucao => execucao.IdJobAgendado == jobAgendadoId)
             .OrderByDescending(execucao => execucao.IniciadoEm)
             .ThenByDescending(execucao => execucao.IdJobExecucao)
             .ToListAsync();
@@ -337,7 +334,7 @@ public sealed class JobExecucaoService : IJobExecucaoService
                     .SetProperty(item => item.FinalizadoEm, agora)
                     .SetProperty(item => item.DuracaoSegundos, duracao)
                     .SetProperty(item => item.ErroDetalhes, "Execução interrompida pela aplicação.")
-                    .SetProperty(item => item.Resultado, "A execução falhou."));
+                    .SetProperty(item => item.Resultado, ResultadoFalhaGenerica.MensagemSegura));
         }
     }
 

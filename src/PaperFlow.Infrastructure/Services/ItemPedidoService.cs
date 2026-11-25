@@ -41,7 +41,7 @@ public sealed class ItemPedidoService : IItemPedidoService
         return await context.Produtos.AsNoTracking().OrderBy(produto => produto.Nome).ToListAsync();
     }
 
-    public async Task<ServiceResult> SalvarAsync(ItemPedidoModel item)
+    public async Task<ServiceResult> SalvarAsync(SalvarItemPedidoRequest item)
     {
         var erros = _validator.Validate(item);
         if (erros.HasErrors)

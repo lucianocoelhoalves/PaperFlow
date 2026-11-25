@@ -13,8 +13,6 @@ public interface IJobExecucaoService
 
     Task<ServiceResult> ConcluirAsync(int idJobExecucao, JobExecucaoConclusao conclusao);
 
-    Task<ServiceResult> FalharAsync(int idJobExecucao, string motivo);
-
     Task<ServiceResult> FalharAsync(int idJobExecucao, JobExecucaoResultado resultado);
 
     Task<ServiceResult> CancelarAsync(int idJobExecucao);
@@ -25,8 +23,4 @@ public interface IJobExecucaoService
         string assunto,
         JobEmailStatus status,
         string erro);
-
-    Task<IReadOnlyList<JobExecucaoModel>> ListarAsync(int idJobAgendado);
-
-    Task RecuperarExecucoesInterrompidasAsync();
 }

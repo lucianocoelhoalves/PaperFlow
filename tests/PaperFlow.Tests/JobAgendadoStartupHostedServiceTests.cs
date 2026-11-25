@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using PaperFlow.Models;
 using PaperFlow.Services;
-using PaperFlow.Services.Enums;
 using Xunit;
 
 namespace PaperFlow.Tests;
@@ -281,9 +280,27 @@ public class JobAgendadoStartupHostedServiceTests
         Assert.DoesNotContain("detalhe-secreto", entry.Values.Values.OfType<string>());
     }
 
+    [Fact]
+    public void CriarServico_DeveRegistrarApenasAsInterfacesEspecificas()
+    {
+        var scheduler = new SchedulerFalso();
+        var execucoes = new ExecucoesFalso();
+        var logger = new TestLogger<JobAgendadoStartupHostedService>();
+        var (_, provider) = CriarServico(scheduler, execucoes, logger);
+
+        using (provider)
+        using (var escopo = provider.CreateScope())
+        {
+            Assert.Same(scheduler, escopo.ServiceProvider.GetRequiredService<IJobSchedulerManutencao>());
+            Assert.Same(execucoes, escopo.ServiceProvider.GetRequiredService<IJobExecucaoRecuperacao>());
+            Assert.Null(escopo.ServiceProvider.GetService<IJobSchedulerService>());
+            Assert.Null(escopo.ServiceProvider.GetService<IJobExecucaoService>());
+        }
+    }
+
     private static (JobAgendadoStartupHostedService Servico, ServiceProvider Provider) CriarServico(
-        IJobSchedulerService scheduler,
-        IJobExecucaoService execucoes,
+        IJobSchedulerManutencao scheduler,
+        IJobExecucaoRecuperacao execucoes,
         TestLogger<JobAgendadoStartupHostedService> logger)
     {
         var servicos = new ServiceCollection();
@@ -298,7 +315,7 @@ public class JobAgendadoStartupHostedServiceTests
         return (servico, provider);
     }
 
-    private sealed class SchedulerFalso : IJobSchedulerService
+    private sealed class SchedulerFalso : IJobSchedulerManutencao
     {
         public int Reparos { get; private set; }
 
@@ -309,21 +326,6 @@ public class JobAgendadoStartupHostedServiceTests
         public Exception? Falha { get; init; }
 
         public JobSchedulerReparo Reparo { get; init; } = new();
-
-        public Task SincronizarTodosAsync()
-        {
-            Sincronizacoes++;
-            return Task.CompletedTask;
-        }
-
-        public Task SincronizarAsync(JobAgendadoModel job) => Task.CompletedTask;
-
-        public Task RemoverAsync(int idJobAgendado) => Task.CompletedTask;
-
-        public Task DispararAgoraAsync(int idJobAgendado) => Task.CompletedTask;
-
-        public Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids) =>
-            Task.FromResult<IReadOnlyDictionary<int, JobAgendamentoInfo>>(new Dictionary<int, JobAgendamentoInfo>());
 
         public Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(new JobSchedulerDiagnostico());
@@ -338,41 +340,11 @@ public class JobAgendadoStartupHostedServiceTests
         }
     }
 
-    private sealed class ExecucoesFalso : IJobExecucaoService
+    private sealed class ExecucoesFalso : IJobExecucaoRecuperacao
     {
         public int Recuperacoes { get; private set; }
 
         public Exception? Falha { get; init; }
-
-        public Task<ServiceResult<JobExecucaoModel>> IniciarAsync(
-            int idJobAgendado,
-            DateTime dataReferencia,
-            JobAgendadoOrigem origem,
-            string jobTrigger) =>
-            Task.FromException<ServiceResult<JobExecucaoModel>>(new NotSupportedException());
-
-        public Task<ServiceResult> ConcluirAsync(int idJobAgendado, JobExecucaoConclusao conclusao) =>
-            Task.FromException<ServiceResult>(new NotSupportedException());
-
-        public Task<ServiceResult> FalharAsync(int idJobExecucao, string motivo) =>
-            Task.FromException<ServiceResult>(new NotSupportedException());
-
-        public Task<ServiceResult> FalharAsync(int idJobExecucao, JobExecucaoResultado resultado) =>
-            Task.FromException<ServiceResult>(new NotSupportedException());
-
-        public Task<ServiceResult> CancelarAsync(int idJobExecucao) =>
-            Task.FromException<ServiceResult>(new NotSupportedException());
-
-        public Task<ServiceResult> RegistrarEmailAsync(
-            int idJobExecucao,
-            string destinatario,
-            string assunto,
-            JobEmailStatus status,
-            string erro) =>
-            Task.FromException<ServiceResult>(new NotSupportedException());
-
-        public Task<IReadOnlyList<JobExecucaoModel>> ListarAsync(int idJobAgendado) =>
-            Task.FromResult<IReadOnlyList<JobExecucaoModel>>(Array.Empty<JobExecucaoModel>());
 
         public Task RecuperarExecucoesInterrompidasAsync()
         {

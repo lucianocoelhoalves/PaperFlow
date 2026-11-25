@@ -10,13 +10,13 @@ namespace PaperFlow.Controllers.Api;
 public sealed class JobsAgendadosController : ControllerBase
 {
     private readonly IJobAgendadoService _jobs;
-    private readonly IJobExecucaoService _execucoes;
-    private readonly IJobSchedulerService _agendamentos;
+    private readonly IJobExecucaoConsulta _execucoes;
+    private readonly IJobSchedulerDispatch _agendamentos;
 
     public JobsAgendadosController(
         IJobAgendadoService jobs,
-        IJobExecucaoService execucoes,
-        IJobSchedulerService agendamentos)
+        IJobExecucaoConsulta execucoes,
+        IJobSchedulerDispatch agendamentos)
     {
         _jobs = jobs;
         _execucoes = execucoes;

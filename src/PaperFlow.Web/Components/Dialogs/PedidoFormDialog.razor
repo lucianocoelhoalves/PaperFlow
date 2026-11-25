@@ -365,10 +365,17 @@ else
 
     private async Task Criar(NovoPedidoForm _)
     {
+        var itens = NovoPedido.Itens.Select(item => new CriarPedidoItemRequest
+        {
+            IdProduto = item.IdProduto,
+            Quantidade = item.Quantidade,
+            ValorUnitario = item.ValorUnitario
+        }).ToList();
+
         var erros = ValidadorPedido.ValidateCriacao(
             NovoPedido.ClienteId,
             NovoPedido.DataPrevisaoEntrega,
-            NovoPedido.Itens);
+            itens);
         _errosCriacao = MapearErrosCriacao(erros);
 
         if (_errosCriacao.Count > 0)
@@ -377,15 +384,15 @@ else
             return;
         }
 
-        var resultado = await Api.PostAsync<PedidoModel>("pedidos", new
+        var resultado = await Api.PostAsync<PedidoModel>("pedidos", new CriarPedidoRequest
         {
             ClienteId = NovoPedido.ClienteId,
             DataPrevisaoEntrega = NovoPedido.DataPrevisaoEntrega?.Date,
-            Itens = NovoPedido.Itens.Select(item => new
+            Itens = NovoPedido.Itens.Select(item => new CriarPedidoItemRequest
             {
-                item.IdProduto,
-                item.Quantidade,
-                item.ValorUnitario
+                IdProduto = item.IdProduto,
+                Quantidade = item.Quantidade,
+                ValorUnitario = item.ValorUnitario
             }).ToList()
         });
         _errosCriacao = resultado.Errors ?? new Dictionary<string, string[]>();

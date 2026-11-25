@@ -65,12 +65,14 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
             IntervaloMinutos = 15,
             EnviarSemMovimentacao = true
         });
-        var job = new MovimentoPedidosJob(
+        var workflow = new MovimentoPedidosWorkflowService(
             jobs,
             _execucoes,
             relatorio,
             new RendererFalsoIntegracao(),
-            email,
+            email);
+        var job = new MovimentoPedidosJob(
+            workflow,
             new TestLogger<MovimentoPedidosJob>());
         return (job, new ContextoJobFalso(_idJob), email);
     }
@@ -212,30 +214,13 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
         }
     }
 
-    private sealed class JobsFalsoIntegracao : IJobAgendadoService
+    private sealed class JobsFalsoIntegracao : IJobAgendadoConsulta
     {
         private readonly JobAgendadoModel _job;
 
         public JobsFalsoIntegracao(JobAgendadoModel job) => _job = job;
 
         public Task<JobAgendadoModel> ObterAsync(int id) => Task.FromResult(_job);
-
-        public Task<IReadOnlyList<JobAgendadoModel>> ListarAsync() =>
-            Task.FromResult<IReadOnlyList<JobAgendadoModel>>(Array.Empty<JobAgendadoModel>());
-
-        public Task<IReadOnlyDictionary<int, string>> ObterEstadosAsync() =>
-            Task.FromResult<IReadOnlyDictionary<int, string>>(new Dictionary<int, string>());
-
-        public Task<ServiceResult<JobAgendadoModel>> SalvarAsync(JobAgendadoModel job, bool inclusao) =>
-            Task.FromException<ServiceResult<JobAgendadoModel>>(new NotSupportedException());
-
-        public Task<ServiceResult> ExcluirAsync(int id) =>
-            Task.FromException<ServiceResult>(new NotSupportedException());
-
-        public Task<ServiceResult> AlternarAtivoAsync(int id, bool ativo) =>
-            Task.FromException<ServiceResult>(new NotSupportedException());
-
-        public Task<JobPainelModel> ObterPainelAsync() => Task.FromResult(new JobPainelModel());
     }
 
     private sealed class RelatorioFalsoIntegracao : IRelatorioMovimentoService

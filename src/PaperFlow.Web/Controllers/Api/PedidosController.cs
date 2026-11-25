@@ -4,13 +4,6 @@ using PaperFlow.Services;
 
 namespace PaperFlow.Controllers.Api;
 
-public sealed class CriarPedidoRequest
-{
-    public int ClienteId { get; set; }
-    public DateTime? DataPrevisaoEntrega { get; set; }
-    public IReadOnlyList<ItemPedidoModel> Itens { get; set; } = new List<ItemPedidoModel>();
-}
-
 public sealed class PrevisaoEntregaRequest
 {
     public DateTime? DataPrevisaoEntrega { get; set; }

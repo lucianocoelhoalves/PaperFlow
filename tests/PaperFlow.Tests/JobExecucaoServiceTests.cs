@@ -263,24 +263,6 @@ public class JobExecucaoServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task FalharAsync_MotivoTecnico_NaoDevePersistirConteudoBruto()
-    {
-        var id = await IdJobAsync();
-        var inicio = await _service.IniciarAsync(id, new DateTime(2026, 11, 23), JobAgendadoOrigem.Agendado, "trigger");
-
-        var resultado = await _service.FalharAsync(
-            inicio.Value.IdJobExecucao,
-            "System.Exception: segredo técnico\nStackTrace");
-
-        Assert.True(resultado.Success);
-        var execucao = Assert.Single(await ListarAsync());
-        Assert.Equal(JobExecucaoStatus.Falhou, execucao.Status);
-        Assert.Equal("A execução falhou.", execucao.Resultado);
-        Assert.Null(execucao.ErroDetalhes);
-        Assert.DoesNotContain("segredo técnico", execucao.Resultado);
-    }
-
-    [Fact]
     public async Task RegistrarEmailAsync_ComSucesso_DeveMarcarExecucaoComEnvio()
     {
         var id = await IdJobAsync();
@@ -742,6 +724,34 @@ public class JobExecucaoServiceTests : IAsyncLifetime
         Assert.Equal(JobExecucaoStatus.Executando, execucao.Status);
         Assert.Null(execucao.ErroDetalhes);
         Assert.Null(execucao.FinalizadoEm);
+    }
+
+    [Fact]
+    public async Task RecuperarExecucoesInterrompidasAsync_ViaInterfaceEspecifica_DevePreservarComportamentoEIdempotencia()
+    {
+        var id = await IdJobAsync();
+        await _database.SeedAsync(new JobExecucaoModel
+        {
+            IdJobAgendado = id,
+            DataReferencia = new DateTime(2026, 11, 23),
+            IniciadoEm = PaperFlowTime.Now.AddHours(-2),
+            Status = JobExecucaoStatus.Executando,
+            Resultado = "Execução iniciada."
+        });
+        IJobExecucaoRecuperacao recuperacao = _service;
+
+        await recuperacao.RecuperarExecucoesInterrompidasAsync();
+
+        var execucao = Assert.Single(await ListarAsync());
+        Assert.Equal(JobExecucaoStatus.Falhou, execucao.Status);
+        Assert.Equal("Execução interrompida pela aplicação.", execucao.ErroDetalhes);
+        var finalizadoEm = execucao.FinalizadoEm;
+
+        await recuperacao.RecuperarExecucoesInterrompidasAsync();
+
+        execucao = Assert.Single(await ListarAsync());
+        Assert.Equal(JobExecucaoStatus.Falhou, execucao.Status);
+        Assert.Equal(finalizadoEm, execucao.FinalizadoEm);
     }
 
     private sealed class FabricaComFalha : IDbContextFactory<PaperFlowContext>

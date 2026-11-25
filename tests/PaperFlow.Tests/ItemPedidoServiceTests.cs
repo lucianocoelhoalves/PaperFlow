@@ -42,6 +42,19 @@ public class ItemPedidoServiceTests : IAsyncLifetime
             ValorUnitario = valorUnitario
         };
 
+    private static SalvarItemPedidoRequest NovoItemRequest(
+        int pedidoId,
+        int produtoId,
+        int quantidade = 1,
+        double valorUnitario = 10) =>
+        new()
+        {
+            IdPedido = pedidoId,
+            IdProduto = produtoId,
+            Quantidade = quantidade,
+            ValorUnitario = valorUnitario
+        };
+
     private async Task<int> SeedCategoriaAsync(string nome = "Categoria")
     {
         var categoria = new CategoriaModel { Nome = nome };
@@ -229,27 +242,27 @@ public class ItemPedidoServiceTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData(nameof(ItemPedidoModel.IdPedido), 0, "Pedido não informado.")]
-    [InlineData(nameof(ItemPedidoModel.IdPedido), -1, "Pedido não informado.")]
-    [InlineData(nameof(ItemPedidoModel.IdProduto), 0, "Selecione um produto.")]
-    [InlineData(nameof(ItemPedidoModel.IdProduto), -1, "Selecione um produto.")]
-    [InlineData(nameof(ItemPedidoModel.Quantidade), 0, "A quantidade deve ser maior que zero.")]
-    [InlineData(nameof(ItemPedidoModel.Quantidade), -1, "A quantidade deve ser maior que zero.")]
+    [InlineData(nameof(SalvarItemPedidoRequest.IdPedido), 0, "Pedido não informado.")]
+    [InlineData(nameof(SalvarItemPedidoRequest.IdPedido), -1, "Pedido não informado.")]
+    [InlineData(nameof(SalvarItemPedidoRequest.IdProduto), 0, "Selecione um produto.")]
+    [InlineData(nameof(SalvarItemPedidoRequest.IdProduto), -1, "Selecione um produto.")]
+    [InlineData(nameof(SalvarItemPedidoRequest.Quantidade), 0, "A quantidade deve ser maior que zero.")]
+    [InlineData(nameof(SalvarItemPedidoRequest.Quantidade), -1, "A quantidade deve ser maior que zero.")]
     public async Task SalvarAsync_CampoInteiroInvalido_DeveRetornarErro(
         string campo,
         int valor,
         string mensagemEsperada)
     {
-        var item = NovoItem(1, 1);
+        var item = NovoItemRequest(1, 1);
         switch (campo)
         {
-            case nameof(ItemPedidoModel.IdPedido):
+            case nameof(SalvarItemPedidoRequest.IdPedido):
                 item.IdPedido = valor;
                 break;
-            case nameof(ItemPedidoModel.IdProduto):
+            case nameof(SalvarItemPedidoRequest.IdProduto):
                 item.IdProduto = valor;
                 break;
-            case nameof(ItemPedidoModel.Quantidade):
+            case nameof(SalvarItemPedidoRequest.Quantidade):
                 item.Quantidade = valor;
                 break;
         }
@@ -266,12 +279,12 @@ public class ItemPedidoServiceTests : IAsyncLifetime
     [InlineData(-1d)]
     public async Task SalvarAsync_ValorUnitarioInvalido_DeveRetornarErro(double valor)
     {
-        var resultado = await _service.SalvarAsync(NovoItem(1, 1, valorUnitario: valor));
+        var resultado = await _service.SalvarAsync(NovoItemRequest(1, 1, valorUnitario: valor));
 
         Assert.False(resultado.Success);
         Assert.Equal(
             new[] { "O valor unitário deve ser maior que zero." },
-            resultado.Errors[nameof(ItemPedidoModel.ValorUnitario)]);
+            resultado.Errors[nameof(SalvarItemPedidoRequest.ValorUnitario)]);
     }
 
     [Fact]
@@ -280,7 +293,7 @@ public class ItemPedidoServiceTests : IAsyncLifetime
         var idCategoria = await SeedCategoriaAsync();
         var produtoId = await SeedProdutoAsync("Produto", idCategoria);
 
-        var resultado = await _service.SalvarAsync(NovoItem(int.MaxValue, produtoId));
+        var resultado = await _service.SalvarAsync(NovoItemRequest(int.MaxValue, produtoId));
 
         Assert.False(resultado.Success);
         Assert.Equal("Pedido não encontrado.", resultado.Message);
@@ -295,7 +308,7 @@ public class ItemPedidoServiceTests : IAsyncLifetime
         var idCategoria = await SeedCategoriaAsync();
         var produtoId = await SeedProdutoAsync("Produto", idCategoria);
 
-        var resultado = await _service.SalvarAsync(NovoItem(pedidoId, produtoId));
+        var resultado = await _service.SalvarAsync(NovoItemRequest(pedidoId, produtoId));
 
         Assert.False(resultado.Success);
         Assert.Equal("Não é possível alterar itens de um pedido fechado.", resultado.Message);
@@ -308,13 +321,13 @@ public class ItemPedidoServiceTests : IAsyncLifetime
         var clienteId = await SeedClienteAsync();
         var pedidoId = await SeedPedidoAsync(clienteId, valorTotal: 999);
 
-        var resultado = await _service.SalvarAsync(NovoItem(pedidoId, int.MaxValue));
+        var resultado = await _service.SalvarAsync(NovoItemRequest(pedidoId, int.MaxValue));
 
         Assert.False(resultado.Success);
         Assert.Equal("Revise os campos destacados.", resultado.Message);
         Assert.Equal(
             new[] { "Produto não encontrado." },
-            resultado.Errors[nameof(ItemPedidoModel.IdProduto)]);
+            resultado.Errors[nameof(SalvarItemPedidoRequest.IdProduto)]);
         Assert.Empty(await ObterItensPersistidosAsync(pedidoId));
         Assert.Equal(999, (await ObterPedidoPersistidoAsync(pedidoId)).ValorTotal);
     }
@@ -328,7 +341,7 @@ public class ItemPedidoServiceTests : IAsyncLifetime
         var produtoId = await SeedProdutoAsync("Produto", idCategoria);
 
         var resultado = await _service.SalvarAsync(
-            NovoItem(pedidoId, produtoId, quantidade: 3, valorUnitario: 10.5));
+            NovoItemRequest(pedidoId, produtoId, quantidade: 3, valorUnitario: 10.5));
 
         Assert.True(resultado.Success);
         Assert.Equal("Item adicionado ao pedido com sucesso.", resultado.Message);
@@ -351,7 +364,7 @@ public class ItemPedidoServiceTests : IAsyncLifetime
         await _database.SeedAsync(NovoItem(pedidoId, produtoId, quantidade: 1, valorUnitario: 10));
 
         var resultado = await _service.SalvarAsync(
-            NovoItem(pedidoId, produtoId, quantidade: 2, valorUnitario: 20));
+            NovoItemRequest(pedidoId, produtoId, quantidade: 2, valorUnitario: 20));
 
         Assert.True(resultado.Success);
         Assert.Equal("Item alterado com sucesso.", resultado.Message);
@@ -372,7 +385,7 @@ public class ItemPedidoServiceTests : IAsyncLifetime
             "CREATE TRIGGER FalhaInsercaoItem BEFORE INSERT ON \"ItemPedido\" " +
             "BEGIN SELECT RAISE(ABORT, 'falha simulada'); END;");
 
-        var resultado = await _service.SalvarAsync(NovoItem(pedidoId, produtoId));
+        var resultado = await _service.SalvarAsync(NovoItemRequest(pedidoId, produtoId));
 
         Assert.False(resultado.Success);
         Assert.Equal("Não foi possível salvar o item.", resultado.Message);
@@ -391,7 +404,7 @@ public class ItemPedidoServiceTests : IAsyncLifetime
             "CREATE TRIGGER FalhaAtualizacaoPedidoSalvar BEFORE UPDATE ON \"Pedido\" " +
             "BEGIN SELECT RAISE(ABORT, 'falha simulada'); END;");
 
-        var resultado = await _service.SalvarAsync(NovoItem(pedidoId, produtoId, quantidade: 3));
+        var resultado = await _service.SalvarAsync(NovoItemRequest(pedidoId, produtoId, quantidade: 3));
 
         Assert.False(resultado.Success);
         Assert.Equal("Não foi possível salvar o item.", resultado.Message);

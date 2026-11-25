@@ -76,7 +76,12 @@
     {
         if (AoAdicionar.HasDelegate)
         {
-            var erros = ValidadorItem.ValidateSemPedido(item, ProdutosJaAdicionados).ToDictionary();
+            var erros = ValidadorItem.ValidateSemPedido(new CriarPedidoItemRequest
+            {
+                IdProduto = item.IdProduto,
+                Quantidade = item.Quantidade,
+                ValorUnitario = item.ValorUnitario
+            }, ProdutosJaAdicionados).ToDictionary();
 
             if (erros.Count > 0)
             {
@@ -98,7 +103,13 @@
 
         item.IdPedido = IdPedido;
 
-        var errosItem = ValidadorItem.Validate(item).ToDictionary();
+        var errosItem = ValidadorItem.Validate(new SalvarItemPedidoRequest
+        {
+            IdPedido = item.IdPedido,
+            IdProduto = item.IdProduto,
+            Quantidade = item.Quantidade,
+            ValorUnitario = item.ValorUnitario
+        }).ToDictionary();
         if (errosItem.Count > 0)
         {
             _erros = errosItem;
@@ -111,7 +122,13 @@
             return;
         }
 
-        var resultado = await Api.PostAsync("itenspedido", item);
+        var resultado = await Api.PostAsync("itenspedido", new SalvarItemPedidoRequest
+        {
+            IdPedido = item.IdPedido,
+            IdProduto = item.IdProduto,
+            Quantidade = item.Quantidade,
+            ValorUnitario = item.ValorUnitario
+        });
         _erros = resultado.Errors;
 
         if (!resultado.Success)

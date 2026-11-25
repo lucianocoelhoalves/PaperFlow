@@ -165,6 +165,31 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task DispararAgoraAsync_ViaInterfaceDeDispatch_PreservaComportamentoEGate()
+    {
+        var job = await CriarJobAsync();
+        IJobSchedulerDispatch dispatch = _service;
+
+        await dispatch.DispararAgoraAsync(job.IdJobAgendado);
+
+        var manual = Assert.Single(await _scheduler.GetTriggersOfJob(JobKeyFor(job.IdJobAgendado)));
+        Assert.Equal(JobConstants.ManualTriggerGroup, manual.Key.Group);
+        using var posse = await _serializacao.EnterAsync();
+    }
+
+    [Fact]
+    public async Task DispararAgoraAsync_ViaInterfaceDeDispatch_QuandoFalha_LiberaGate()
+    {
+        IJobSchedulerDispatch dispatch = _service;
+
+        var excecao = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => dispatch.DispararAgoraAsync(999999));
+
+        Assert.Equal("Job agendado não encontrado.", excecao.Message);
+        using var posse = await _serializacao.EnterAsync();
+    }
+
+    [Fact]
     public async Task DispararAgoraAsync_ComAgendamentoDiario_NaoAlteraRecorrenciaNemEstado()
     {
         var job = await CriarJobAsync();
@@ -378,6 +403,43 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
             _logger.Entries,
             entry => entry.Level == LogLevel.Information &&
                 entry.Message.Contains("Diagnóstico de agendamentos concluído.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Manutencao_ViaInterfaceEspecifica_DeveDiagnosticarEReparar()
+    {
+        var job = await CriarJobAsync();
+        IJobSchedulerManutencao manutencao = _service;
+
+        var diagnostico = await manutencao.DiagnosticarAsync();
+        Assert.Empty(diagnostico.ErrosConsultas);
+        Assert.NotNull(Divergencia(diagnostico, "JobAusenteQuartz"));
+
+        var reparo = await manutencao.RepararAsync();
+
+        Assert.True(reparo.Sucesso);
+        Assert.Equal(1, reparo.JobsCriadosOuCorrigidos);
+        Assert.NotNull(await _scheduler.GetJobDetail(JobKeyFor(job.IdJobAgendado)));
+    }
+
+    [Fact]
+    public async Task Manutencao_ViaInterfaceEspecifica_QuandoConsultaFalha_DevePreservarPolitica()
+    {
+        var servico = new QuartzJobSchedulerService(
+            _scheduler,
+            new FabricaPersistenciaFalha(),
+            _serializacao,
+            _logger);
+        IJobSchedulerManutencao manutencao = servico;
+
+        var diagnostico = await manutencao.DiagnosticarAsync();
+        var reparo = await manutencao.RepararAsync();
+
+        Assert.Contains("Banco", diagnostico.ErrosConsultas);
+        Assert.Empty(diagnostico.Divergencias);
+        Assert.Contains("Banco", reparo.ErrosConsultas);
+        Assert.Empty(reparo.Itens);
+        Assert.False(reparo.Sucesso);
     }
 
     [Fact]
@@ -1212,7 +1274,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     {
         await CriarJobAsync();
         var servico = CriarServicoComEspiao(out var espiao);
-        var agendado = CriarServicoAgendado(servico);
+        var agendado = CriarServicoAgendado(servico, servico);
 
         await AssertSerializadasAsync(
             () => servico.RepararAsync(),
@@ -1225,7 +1287,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     {
         var job = await CriarJobAsync();
         var servico = CriarServicoComEspiao(out var espiao);
-        var agendado = CriarServicoAgendado(servico);
+        var agendado = CriarServicoAgendado(servico, servico);
 
         await AssertSerializadasAsync(
             () => servico.RepararAsync(),
@@ -1238,7 +1300,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     {
         var job = await CriarJobAsync();
         var servico = CriarServicoComEspiao(out var espiao);
-        var agendado = CriarServicoAgendado(servico);
+        var agendado = CriarServicoAgendado(servico, servico);
 
         await AssertSerializadasAsync(
             () => servico.RepararAsync(),
@@ -1274,7 +1336,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     public async Task SalvarAsync_QuandoOutraEscritaEmAndamento_DeveSerializar()
     {
         var servico = CriarServicoComEspiao(out var espiao);
-        var agendado = CriarServicoAgendado(servico);
+        var agendado = CriarServicoAgendado(servico, servico);
 
         await AssertSerializadasAsync(
             async () => { await agendado.SalvarAsync(NovoJob(), true); },
@@ -1288,7 +1350,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
         var jobExcluir = await CriarJobAsync();
         var jobAlternar = await CriarJobAsync();
         var servico = CriarServicoComEspiao(out var espiao);
-        var agendado = CriarServicoAgendado(servico);
+        var agendado = CriarServicoAgendado(servico, servico);
 
         await AssertSerializadasAsync(
             async () => { await agendado.ExcluirAsync(jobExcluir.IdJobAgendado); },
@@ -1300,7 +1362,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     public async Task SalvarAsync_QuandoEmAndamento_DeveBloquearRepararAsync()
     {
         var servico = CriarServicoComEspiao(out var espiao);
-        var agendado = CriarServicoAgendado(servico);
+        var agendado = CriarServicoAgendado(servico, servico);
 
         await AssertReparoAguardaOperacaoAsync(
             async () => { await agendado.SalvarAsync(NovoJob(), true); },
@@ -1314,7 +1376,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     {
         var job = await CriarJobAsync();
         var servico = CriarServicoComEspiao(out var espiao);
-        var agendado = CriarServicoAgendado(servico);
+        var agendado = CriarServicoAgendado(servico, servico);
 
         await AssertReparoAguardaOperacaoAsync(
             async () => { await agendado.ExcluirAsync(job.IdJobAgendado); },
@@ -1328,7 +1390,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     {
         var job = await CriarJobAsync();
         var servico = CriarServicoComEspiao(out var espiao);
-        var agendado = CriarServicoAgendado(servico);
+        var agendado = CriarServicoAgendado(servico, servico);
 
         await AssertReparoAguardaOperacaoAsync(
             async () => { await agendado.AlternarAtivoAsync(job.IdJobAgendado, false); },
@@ -1459,8 +1521,16 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
         EnviarSemMovimentacao = true
     };
 
-    private JobAgendadoService CriarServicoAgendado(IJobSchedulerService scheduler) =>
-        new(_database.Factory, new JobAgendadoValidator(), scheduler, _serializacao, new TestLogger<JobAgendadoService>());
+    private JobAgendadoService CriarServicoAgendado(
+        IJobSchedulerService scheduler,
+        IJobSchedulerConsulta consulta) =>
+        new(
+            _database.Factory,
+            new JobAgendadoValidator(),
+            scheduler,
+            consulta,
+            _serializacao,
+            new TestLogger<JobAgendadoService>());
 
     private static async Task AssertReparoAguardaOperacaoAsync(
         Func<Task> operacaoInicial,

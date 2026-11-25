@@ -7,7 +7,7 @@ using Quartz;
 
 namespace PaperFlow.Services;
 
-public sealed class QuartzJobSchedulerService : IJobSchedulerService
+public sealed class QuartzJobSchedulerService : IJobSchedulerService, IJobSchedulerConsulta, IJobSchedulerDispatch, IJobSchedulerManutencao
 {
     private const int PaginaTamanho = 200;
 
