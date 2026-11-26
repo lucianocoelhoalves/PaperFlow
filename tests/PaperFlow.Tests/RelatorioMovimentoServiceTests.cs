@@ -13,7 +13,7 @@ public class RelatorioMovimentoServiceTests : IAsyncLifetime
     public Task InitializeAsync()
     {
         _database = new SqliteTestDatabase();
-        _service = new RelatorioMovimentoService(_database.Factory, new TestAppClock());
+        _service = new RelatorioMovimentoService(_database.Factory);
 
         var cliente = new ClienteModel
         {

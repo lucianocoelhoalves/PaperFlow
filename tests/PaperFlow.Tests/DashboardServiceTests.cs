@@ -12,17 +12,19 @@ public class DashboardServiceTests : IAsyncLifetime
 
     private SqliteTestDatabase _database = null!;
     private DashboardService _service = null!;
+    private TestAppClock _clock = null!;
 
     public Task InitializeAsync()
     {
         _database = new SqliteTestDatabase();
-        _service = new DashboardService(_database.Factory, new TestAppClock());
+        _clock = new TestAppClock();
+        _service = new DashboardService(_database.Factory, _clock);
         return Task.CompletedTask;
     }
 
     public Task DisposeAsync() => _database.DisposeAsync().AsTask();
 
-    private static DateTime Hoje => PaperFlowTime.Now.Date;
+    private DateTime Hoje => _clock.Now.Date;
 
     private static string NomeMes(int mes) => Cultura.TextInfo.ToTitleCase(Cultura.DateTimeFormat.GetMonthName(mes));
 

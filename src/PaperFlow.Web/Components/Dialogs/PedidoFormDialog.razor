@@ -173,7 +173,7 @@ else if (Pedido != null)
             <RadzenColumn Size="3" SizeSM="6" SizeMD="3" SizeXS="12">
                 <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--fechamento">
                     <div class="pf-pedido-detalhe__label">
-                        <RadzenIcon Icon="local_shipping" />
+                        <RadzenIcon Icon="check_circle" />
                         <span>Dt Fechamento</span>
                     </div>
                     <RadzenText TextStyle="TextStyle.Subtitle2" class="@ClasseValorData(Pedido.DataPedido)">
@@ -184,7 +184,7 @@ else if (Pedido != null)
             <RadzenColumn Size="3" SizeSM="6" SizeMD="3" SizeXS="12">
                 <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--entrega">
                     <div class="pf-pedido-detalhe__label">
-                        <RadzenIcon Icon="check_circle" />
+                        <RadzenIcon Icon="local_shipping" />
                         <span>Entrega</span>
                     </div>
                     <RadzenText TextStyle="TextStyle.Subtitle2" class="@ClasseValorData(Pedido.DataEntrega)">
@@ -409,9 +409,9 @@ else
     private string[] ErrosPrevisao(string campo) => _errosPrevisao.TryGetValue(campo, out var mensagens) ? mensagens : null;
     private bool TemErroPrevisao(string campo) => ErrosPrevisao(campo) != null;
 
-    private static IDictionary<string, string[]> MapearErrosCriacao(ValidationErrors erros)
+    private static IDictionary<string, string[]> MapearErrosCriacao(IDictionary<string, string[]> erros)
     {
-        var mapeados = erros.ToDictionary();
+        var mapeados = new Dictionary<string, string[]>(erros);
         var chavesItens = mapeados.Keys
             .Where(chave => chave == "ItensPedido" || chave.StartsWith("ItensPedido[", StringComparison.Ordinal))
             .OrderBy(chave => chave, StringComparer.Ordinal)
@@ -499,7 +499,7 @@ else
             NovoPedido.ClienteId,
             NovoPedido.DataPrevisaoEntrega,
             itens);
-        _errosCriacao = MapearErrosCriacao(erros);
+        _errosCriacao = MapearErrosCriacao(erros.ToDictionary());
 
         if (_errosCriacao.Count > 0)
         {
@@ -511,14 +511,9 @@ else
         {
             ClienteId = NovoPedido.ClienteId,
             DataPrevisaoEntrega = NovoPedido.DataPrevisaoEntrega?.Date,
-            Itens = NovoPedido.Itens.Select(item => new CriarPedidoItemRequest
-            {
-                IdProduto = item.IdProduto,
-                Quantidade = item.Quantidade,
-                ValorUnitario = item.ValorUnitario
-            }).ToList()
+            Itens = itens
         });
-        _errosCriacao = resultado.Errors ?? new Dictionary<string, string[]>();
+        _errosCriacao = MapearErrosCriacao(resultado.Errors);
         Notificacoes.Resultado(resultado);
 
         if (!resultado.Success || resultado.Value == null)

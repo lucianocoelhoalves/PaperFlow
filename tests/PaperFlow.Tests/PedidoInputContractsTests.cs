@@ -92,6 +92,93 @@ public class PedidoInputContractsTests
         Assert.DoesNotContain(typeof(ItemPedidoModel), salvar.GetParameters().Select(parametro => parametro.ParameterType));
     }
 
+    [Fact]
+    public async Task Criar_ComCorpoNulo_DeveEncaminharValoresPadraoParaValidacao()
+    {
+        var servico = new PedidoServiceFalso();
+        var controller = new PedidosController(servico);
+
+        var resultado = await controller.Criar(null!);
+
+        Assert.True(resultado.Success);
+        Assert.Equal(0, servico.ClienteId);
+        Assert.Null(servico.Previsao);
+        Assert.Null(servico.Itens);
+    }
+
+    [Fact]
+    public async Task AtualizarPrevisaoEntrega_ComCorpoNulo_DeveEncaminharNull()
+    {
+        var servico = new PedidoServiceFalso();
+        var controller = new PedidosController(servico);
+
+        var resultado = await controller.AtualizarPrevisaoEntrega(1, null!);
+
+        Assert.True(resultado.Success);
+        Assert.Null(servico.Previsao);
+    }
+
+    [Fact]
+    public async Task SalvarItem_ComCorpoNulo_DeveEncaminharRequestVazio()
+    {
+        var servico = new ItemPedidoServiceFalso();
+        var controller = new ItensPedidoController(servico);
+
+        var resultado = await controller.Salvar(null!);
+
+        Assert.True(resultado.Success);
+        Assert.NotNull(servico.Item);
+    }
+
+    private sealed class PedidoServiceFalso : IPedidoService
+    {
+        public int ClienteId { get; private set; }
+        public DateTime? Previsao { get; private set; }
+        public IReadOnlyList<CriarPedidoItemRequest> Itens { get; private set; } = null!;
+
+        public Task<ServiceResult<PedidoModel>> CriarOuObterAbertoAsync(
+            int clienteId,
+            DateTime? dataPrevisaoEntrega,
+            IReadOnlyList<CriarPedidoItemRequest> itens)
+        {
+            ClienteId = clienteId;
+            Previsao = dataPrevisaoEntrega;
+            Itens = itens;
+            return Task.FromResult(ServiceResult<PedidoModel>.Ok(new PedidoModel()));
+        }
+
+        public Task<ServiceResult> AtualizarPrevisaoEntregaAsync(int id, DateTime? dataPrevisaoEntrega)
+        {
+            Previsao = dataPrevisaoEntrega;
+            return Task.FromResult(ServiceResult.Ok());
+        }
+
+        public Task<IReadOnlyList<PedidoModel>> ListarAsync() => throw new NotImplementedException();
+        public Task<IReadOnlyList<PedidoModel>> ListarPorClienteAsync(int clienteId) => throw new NotImplementedException();
+        public Task<PedidoModel> ObterAsync(int id) => throw new NotImplementedException();
+        public Task<ServiceResult<PedidoModel>> CriarOuObterAbertoAsync(int clienteId, DateTime? dataPrevisaoEntrega) => throw new NotImplementedException();
+        public Task<ServiceResult> ExcluirAsync(int id) => throw new NotImplementedException();
+        public Task<ServiceResult> FecharAsync(int id) => throw new NotImplementedException();
+        public Task<ServiceResult> EntregarAsync(int idPedido, DateTime? dataEntrega) => throw new NotImplementedException();
+        public Task<ServiceResult> ReabrirAsync(int idPedido, string motivo) => throw new NotImplementedException();
+    }
+
+    private sealed class ItemPedidoServiceFalso : IItemPedidoService
+    {
+        public SalvarItemPedidoRequest Item { get; private set; } = null!;
+
+        public Task<ServiceResult> SalvarAsync(SalvarItemPedidoRequest item)
+        {
+            Item = item;
+            return Task.FromResult(ServiceResult.Ok());
+        }
+
+        public Task<IReadOnlyList<ItemPedidoModel>> ListarAsync(int pedidoId) => throw new NotImplementedException();
+        public Task<ItemPedidoModel> ObterAsync(int pedidoId, int produtoId) => throw new NotImplementedException();
+        public Task<IReadOnlyList<ProdutoModel>> ListarProdutosAsync() => throw new NotImplementedException();
+        public Task<ServiceResult> ExcluirAsync(int pedidoId, int produtoId) => throw new NotImplementedException();
+    }
+
     private static string[] NomesPropriedades(JsonElement elemento) =>
         elemento.EnumerateObject().Select(propriedade => propriedade.Name).OrderBy(nome => nome).ToArray();
 }

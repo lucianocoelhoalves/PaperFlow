@@ -197,8 +197,6 @@ else
         await PaginacaoPadrao.PrimeiraPagina(Grade);
     }
 
-    private bool EstaAberto(PedidoModel pedido) => !pedido.DataPedido.HasValue;
-
     private string FormatarData(DateTime? data) => data?.ToString("dd/MM/yyyy HH:mm", Cultura) ?? "—";
     private string FormatarDataSomente(DateTime? data) => data?.ToString("dd/MM/yyyy", Cultura) ?? "—";
 

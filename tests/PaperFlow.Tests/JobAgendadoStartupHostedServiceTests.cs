@@ -3,7 +3,6 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using PaperFlow.Models;
 using PaperFlow.Services;
-using Xunit;
 
 namespace PaperFlow.Tests;
 

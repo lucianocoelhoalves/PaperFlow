@@ -29,7 +29,7 @@ public sealed class ItensPedidoController : ControllerBase
 
     [HttpPost]
     public async Task<ApiResult> Salvar([FromBody] SalvarItemPedidoRequest item) =>
-        (await _servico.SalvarAsync(item)).ToApiResult();
+        (await _servico.SalvarAsync(item ?? new SalvarItemPedidoRequest())).ToApiResult();
 
     [HttpDelete("{pedidoId:int}/{produtoId:int}")]
     public async Task<ApiResult> Excluir(int pedidoId, int produtoId) =>

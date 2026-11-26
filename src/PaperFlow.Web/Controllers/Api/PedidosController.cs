@@ -44,11 +44,11 @@ public sealed class PedidosController : ControllerBase
 
     [HttpPost]
     public async Task<ApiResult<PedidoModel>> Criar([FromBody] CriarPedidoRequest request) =>
-        (await _servico.CriarOuObterAbertoAsync(request.ClienteId, request.DataPrevisaoEntrega, request.Itens)).ToApiResult();
+        (await _servico.CriarOuObterAbertoAsync(request?.ClienteId ?? 0, request?.DataPrevisaoEntrega, request?.Itens)).ToApiResult();
 
     [HttpPut("{id:int}/previsao-entrega")]
     public async Task<ApiResult> AtualizarPrevisaoEntrega(int id, [FromBody] PrevisaoEntregaRequest request) =>
-        (await _servico.AtualizarPrevisaoEntregaAsync(id, request.DataPrevisaoEntrega)).ToApiResult();
+        (await _servico.AtualizarPrevisaoEntregaAsync(id, request?.DataPrevisaoEntrega)).ToApiResult();
 
     [HttpDelete("{id:int}")]
     public async Task<ApiResult> Excluir(int id) =>

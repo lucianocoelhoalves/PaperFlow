@@ -52,13 +52,13 @@ public sealed class JobsAgendadosController : ControllerBase
 
     [HttpPost]
     [EndpointSummary("Cadastrar job agendado")]
-    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResult<JobAgendadoModel>), StatusCodes.Status200OK)]
     public async Task<ApiResult<JobAgendadoModel>> Salvar([FromBody] JobAgendadoModel job) =>
         (await _jobs.SalvarAsync(job, inclusao: true)).ToApiResult();
 
     [HttpPut("{id:int}")]
     [EndpointSummary("Alterar job agendado")]
-    [ProducesResponseType(typeof(ApiResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResult<JobAgendadoModel>), StatusCodes.Status200OK)]
     public async Task<ApiResult<JobAgendadoModel>> Alterar(
         [FromRoute, BindRequired] int id,
         [FromBody] JobAgendadoModel job)
