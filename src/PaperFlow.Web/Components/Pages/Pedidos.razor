@@ -241,10 +241,15 @@ else
             },
             new DialogOptions
             {
-                Width = "980px",
-                Height = "720px",
+                Width = "min(980px, 96vw)",
+                Height = "min(710px, 94vh)",
+                CssClass = "pf-dialog-detalhe",
+                AutoFocusFirstElement = false,
                 Resizable = true,
+                ShowTitle = false,
                 ShowClose = false,
+                AriaLabel = $"Pedido #{id}",
+                ContentCssClass = "pf-dialog-detalhe-pedido",
                 CloseDialogOnOverlayClick = false,
                 CloseDialogOnEsc = false
             });

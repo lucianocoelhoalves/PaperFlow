@@ -97,103 +97,219 @@ else if (Carregando)
 }
 else if (Pedido != null)
 {
-    <div class="pf-detail-grid">
-        <div><span>Cliente</span><strong>@Pedido.Cliente?.Nome</strong></div>
-        <div><span>Situação</span><strong class="@ClasseSituacao">@Pedido.Situacao</strong></div>
-        <div><span>Dt Pedido</span><strong>@FormatarData(DataCriacaoExibicao)</strong></div>
-        <div>
-            <span>Prev. Entrega</span>
-            @if (Aberto)
-            {
-                <div class="pf-inline-edit @(TemErroPrevisao("DataPrevisaoEntrega") ? "pf-field--invalid" : null)">
-                    <RadzenDatePicker TValue="DateTime?" @bind-Value="DataPrevisaoEntregaEdicao"
-                                      DateFormat="dd/MM/yyyy" Name="DataPrevisaoEntregaEdicao" />
-                    <RadzenButton Text="Salvar" Icon="save" Size="ButtonSize.Small"
-                                  Click="SalvarPrevisaoEntrega" IsBusy="@SalvandoPrevisao" />
-                    <FieldError Erros="@ErrosPrevisao("DataPrevisaoEntrega")" />
-                </div>
-            }
-            else
-            {
-                <strong>@FormatarDataSomente(Pedido.DataPrevisaoEntrega)</strong>
-            }
+    <div class="pf-pedido-detalhe">
+        <div class="pf-pedido-detalhe__header">
+            <div class="pf-pedido-detalhe__titulo">
+                <span class="pf-pedido-detalhe__titulo-icone"><RadzenIcon Icon="shopping_cart" /></span>
+                <RadzenText TextStyle="TextStyle.H4" class="pf-pedido-detalhe__titulo-texto">Pedido #@IdPedido</RadzenText>
+            </div>
         </div>
-        <div><span>Dt Fechamento</span><strong>@FormatarData(Pedido.DataPedido)</strong></div>
-        <div><span>Entrega</span><strong>@FormatarData(Pedido.DataEntrega)</strong></div>
-        @if (Pedido.DataReabertura.HasValue)
-        {
-            <div><span>Dt Reabertura</span><strong>@FormatarData(Pedido.DataReabertura)</strong></div>
-            <div><span>Motivo reabertura</span><strong>@Pedido.MotivoReabertura</strong></div>
-        }
-        <div><span>Valor total</span><strong>@((Pedido.ValorTotal ?? 0).ToString("C", Cultura))</strong></div>
-        @if (Pedido.EnderecoEntrega != null)
-        {
-            <div><span>Entregue em</span><strong>@Pedido.EnderecoEntrega.EnderecoCompleto</strong></div>
-        }
-    </div>
 
-    <div class="pf-section-header">
-        <h3>Itens do pedido</h3>
-        @if (Aberto)
-        {
-            <RadzenButton Icon="add" Text="Adicionar item" ButtonStyle="ButtonStyle.Success"
-                          Size="ButtonSize.Small" Click="AdicionarItem" />
-        }
-    </div>
+        <RadzenRow class="pf-pedido-detalhe__resumo pf-pedido-detalhe__resumo--principal">
+            <RadzenColumn Size="4" SizeSM="6" SizeMD="4" SizeXS="12">
+                <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--cliente">
+                    <div class="pf-pedido-detalhe__label">
+                        <RadzenIcon Icon="person" />
+                        <span>Cliente</span>
+                    </div>
+                    <RadzenText TextStyle="TextStyle.Subtitle1" class="pf-pedido-detalhe__valor">@Pedido.Cliente?.Nome</RadzenText>
+                </RadzenCard>
+            </RadzenColumn>
+            <RadzenColumn Size="4" SizeSM="6" SizeMD="4" SizeXS="12">
+                <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--situacao">
+                    <div class="pf-pedido-detalhe__label">
+                        <RadzenIcon Icon="circle" />
+                        <span>Situação</span>
+                    </div>
+                    <RadzenBadge BadgeStyle="@EstiloBadgeSituacao" Variant="Variant.Flat" IsPill="true"
+                                 class="pf-pedido-detalhe__badge">
+                        <span>@Pedido.Situacao</span>
+                    </RadzenBadge>
+                </RadzenCard>
+            </RadzenColumn>
+            <RadzenColumn Size="4" SizeSM="6" SizeMD="4" SizeXS="12">
+                <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--criacao">
+                    <div class="pf-pedido-detalhe__label">
+                        <RadzenIcon Icon="calendar_today" />
+                        <span>Dt Pedido</span>
+                    </div>
+                    <RadzenText TextStyle="TextStyle.Subtitle2" class="pf-pedido-detalhe__valor">@FormatarData(DataCriacaoExibicao)</RadzenText>
+                </RadzenCard>
+            </RadzenColumn>
+        </RadzenRow>
 
-    @if (Itens.Count == 0)
-    {
-        <div class="pf-empty">Nenhum item adicionado a este pedido.</div>
-    }
-    else
-    {
-        <div class="pf-grid-wrap">
-            <RadzenDataGrid Data="@Itens" TItem="ItemPedidoModel" class="pf-grid"
-                            Style="width: 100%;" Density="Density.Compact"
-                            AllowPaging="true" @bind-PageSize="TamanhoPagina"
-                            PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
-                            ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
-                            AllowColumnResize="true" Responsive="true">
-                <Columns>
-                    <RadzenDataGridColumn TItem="ItemPedidoModel" Property="Produto.Nome" Title="Produto" MinWidth="200px" />
-                    <RadzenDataGridColumn TItem="ItemPedidoModel" Property="Quantidade" Title="Qtd." Width="90px"
-                                          TextAlign="TextAlign.Center" />
-                    <RadzenDataGridColumn TItem="ItemPedidoModel" Property="ValorUnitario" Title="Unitário" Width="120px"
-                                          TextAlign="TextAlign.Right" CssClass="col-no-truncate">
-                        <Template Context="item">@item.ValorUnitario.ToString("C", Cultura)</Template>
-                    </RadzenDataGridColumn>
-                    <RadzenDataGridColumn TItem="ItemPedidoModel" Property="ValorItem" Title="Total" Width="120px"
-                                          TextAlign="TextAlign.Right" CssClass="col-no-truncate">
-                        <Template Context="item">@item.ValorItem.ToString("C", Cultura)</Template>
-                    </RadzenDataGridColumn>
+        <RadzenRow class="pf-pedido-detalhe__resumo pf-pedido-detalhe__resumo--datas">
+            <RadzenColumn Size="3" SizeSM="6" SizeMD="3" SizeXS="12">
+                <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--previsao">
+                    <div class="pf-pedido-detalhe__label">
+                        <RadzenIcon Icon="calendar_month" />
+                        <span>Prev. Entrega</span>
+                    </div>
                     @if (Aberto)
                     {
-                        <RadzenDataGridColumn TItem="ItemPedidoModel" Title="Ações" Width="115px"
-                                              CssClass="col-acoes col-acoes--2"
-                                              Filterable="false" Sortable="false" TextAlign="TextAlign.Left">
-                            <Template Context="item">
-                                <div class="pf-actions">
-                                    <span title="Editar item">
-                                        <RadzenButton Icon="edit" Size="ButtonSize.Small"
-                                                      ButtonStyle="ButtonStyle.Info"
-                                                      Click="@(() => EditarItem(item))" />
-                                    </span>
-                                    <span title="Remover item">
-                                        <RadzenButton Icon="delete" Size="ButtonSize.Small"
-                                                      ButtonStyle="ButtonStyle.Danger"
-                                                      Click="@(() => ExcluirItem(item))" />
-                                    </span>
-                                </div>
-                            </Template>
-                        </RadzenDataGridColumn>
+                        <RadzenStack Orientation="Orientation.Horizontal" Wrap="FlexWrap.Wrap" Gap="0.375rem"
+                                     class="@ClassePrevisao">
+                            <RadzenDatePicker TValue="DateTime?" @bind-Value="DataPrevisaoEntregaEdicao"
+                                              DateFormat="dd/MM/yyyy" Name="DataPrevisaoEntregaEdicao"
+                                              InputAttributes="@AtributosPrevisao"
+                                              class="pf-pedido-detalhe__datepicker" />
+                            @if (PrevisaoAlterada)
+                            {
+                                <span title="Salvar previsão de entrega">
+                                    <RadzenButton Icon="save" Size="ButtonSize.Small" ButtonStyle="ButtonStyle.Primary"
+                                                  class="pf-pedido-detalhe__salvar" aria-label="Salvar previsão de entrega"
+                                                  Click="SalvarPrevisaoEntrega" IsBusy="@SalvandoPrevisao" />
+                                </span>
+                            }
+                            <FieldError Erros="@ErrosPrevisao("DataPrevisaoEntrega")" />
+                        </RadzenStack>
                     }
-                </Columns>
-            </RadzenDataGrid>
-        </div>
-    }
+                    else
+                    {
+                        <RadzenText TextStyle="TextStyle.Subtitle2" class="pf-pedido-detalhe__valor">@FormatarDataSomente(Pedido.DataPrevisaoEntrega)</RadzenText>
+                    }
+                </RadzenCard>
+            </RadzenColumn>
+            <RadzenColumn Size="3" SizeSM="6" SizeMD="3" SizeXS="12">
+                <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--fechamento">
+                    <div class="pf-pedido-detalhe__label">
+                        <RadzenIcon Icon="local_shipping" />
+                        <span>Dt Fechamento</span>
+                    </div>
+                    <RadzenText TextStyle="TextStyle.Subtitle2" class="@ClasseValorData(Pedido.DataPedido)">
+                        @FormatarData(Pedido.DataPedido)
+                    </RadzenText>
+                </RadzenCard>
+            </RadzenColumn>
+            <RadzenColumn Size="3" SizeSM="6" SizeMD="3" SizeXS="12">
+                <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--entrega">
+                    <div class="pf-pedido-detalhe__label">
+                        <RadzenIcon Icon="check_circle" />
+                        <span>Entrega</span>
+                    </div>
+                    <RadzenText TextStyle="TextStyle.Subtitle2" class="@ClasseValorData(Pedido.DataEntrega)">
+                        @FormatarData(Pedido.DataEntrega)
+                    </RadzenText>
+                </RadzenCard>
+            </RadzenColumn>
+            <RadzenColumn Size="3" SizeSM="6" SizeMD="3" SizeXS="12">
+                <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__total">
+                    <div class="pf-pedido-detalhe__label">
+                        <RadzenIcon Icon="payments" />
+                        <span>Valor Total</span>
+                    </div>
+                    <div class="pf-pedido-detalhe__total-valor">@((Pedido.ValorTotal ?? 0).ToString("C", Cultura))</div>
+                </RadzenCard>
+            </RadzenColumn>
+        </RadzenRow>
 
-    <div class="pf-form-actions">
-        <RadzenButton Text="Fechar" ButtonStyle="ButtonStyle.Success" Click="@(() => DialogService.Close(true))" />
+        @if (Pedido.DataReabertura.HasValue || Pedido.EnderecoEntrega != null)
+        {
+            <RadzenRow Gap="1rem" RowGap="0.5rem" class="pf-pedido-detalhe__extras">
+                @if (Pedido.DataReabertura.HasValue)
+                {
+                    <RadzenColumn Size="4" SizeSM="6" SizeMD="4" SizeXS="12">
+                        <div class="pf-pedido-detalhe__extra">
+                            <div class="pf-pedido-detalhe__label"><span>Data de reabertura</span></div>
+                            <RadzenText TextStyle="TextStyle.Body2" class="pf-pedido-detalhe__valor">@FormatarData(Pedido.DataReabertura)</RadzenText>
+                        </div>
+                    </RadzenColumn>
+                    <RadzenColumn Size="8" SizeSM="6" SizeMD="8" SizeXS="12">
+                        <div class="pf-pedido-detalhe__extra">
+                            <div class="pf-pedido-detalhe__label"><span>Motivo da reabertura</span></div>
+                            <RadzenText TextStyle="TextStyle.Body2" class="pf-pedido-detalhe__valor">@Pedido.MotivoReabertura</RadzenText>
+                        </div>
+                    </RadzenColumn>
+                }
+                @if (Pedido.EnderecoEntrega != null)
+                {
+                    <RadzenColumn Size="12">
+                        <div class="pf-pedido-detalhe__extra">
+                            <div class="pf-pedido-detalhe__label"><span>Entregue em</span></div>
+                            <RadzenText TextStyle="TextStyle.Body2" class="pf-pedido-detalhe__valor">@Pedido.EnderecoEntrega.EnderecoCompleto</RadzenText>
+                        </div>
+                    </RadzenColumn>
+                }
+            </RadzenRow>
+        }
+
+        <div class="pf-pedido-detalhe__itens">
+            <div class="pf-pedido-detalhe__itens-header">
+                <div class="pf-pedido-detalhe__itens-titulo">
+                    <RadzenIcon Icon="shopping_cart" />
+                    <RadzenText TextStyle="TextStyle.H5" class="pf-pedido-detalhe__itens-titulo-texto">Itens do pedido</RadzenText>
+                </div>
+                @if (Aberto)
+                {
+                    <RadzenButton Icon="add" Text="Adicionar Item" ButtonStyle="ButtonStyle.Success"
+                                  Size="ButtonSize.Small" class="pf-pedido-detalhe__adicionar" Click="AdicionarItem" />
+                }
+            </div>
+
+            <div class="pf-pedido-detalhe__itens-corpo">
+                @if (Itens.Count == 0)
+                {
+                    <div class="pf-empty">Nenhum item adicionado a este pedido.</div>
+                }
+                else
+                {
+                    <div class="pf-grid-wrap">
+                        <RadzenDataGrid Data="@Itens" TItem="ItemPedidoModel" class="pf-grid pf-grid--detalhe"
+                                        Style="width: 100%;" Density="Density.Compact"
+                                        AllowPaging="true" @bind-PageSize="TamanhoPagina"
+                                        PageSizeOptions="@PaginacaoPadrao.OpcoesTamanhoPagina"
+                                        ShowPagingSummary="true" PagingSummaryFormat="@PaginacaoPadrao.FormatoResumo"
+                                        PageSizeText="registros por página" PagerAlwaysVisible="true"
+                                        PagerHorizontalAlign="HorizontalAlign.Center"
+                                        AllowColumnResize="true" Responsive="true">
+                            <Columns>
+                                <RadzenDataGridColumn TItem="ItemPedidoModel" Property="Produto.Nome" Title="Produto" MinWidth="200px" />
+                                <RadzenDataGridColumn TItem="ItemPedidoModel" Property="Quantidade" Title="Qtd." Width="138px"
+                                                      TextAlign="TextAlign.Center" />
+                                <RadzenDataGridColumn TItem="ItemPedidoModel" Property="ValorUnitario" Title="Unitário" Width="158px"
+                                                      TextAlign="TextAlign.Right" CssClass="col-no-truncate">
+                                    <Template Context="item">@item.ValorUnitario.ToString("C", Cultura)</Template>
+                                </RadzenDataGridColumn>
+                                <RadzenDataGridColumn TItem="ItemPedidoModel" Property="ValorItem" Title="Total" Width="180px"
+                                                      TextAlign="TextAlign.Right" CssClass="col-no-truncate">
+                                    <Template Context="item">@item.ValorItem.ToString("C", Cultura)</Template>
+                                </RadzenDataGridColumn>
+                                @if (Aberto)
+                                {
+                                    <RadzenDataGridColumn TItem="ItemPedidoModel" Title="Ações" Width="183px"
+                                                          CssClass="col-acoes col-acoes--2"
+                                                          Filterable="false" Sortable="false" TextAlign="TextAlign.Center">
+                                        <Template Context="item">
+                                            <div class="pf-actions">
+                                                <span title="Editar item">
+                                                    <RadzenButton Icon="edit" Size="ButtonSize.Small"
+                                                                  ButtonStyle="ButtonStyle.Primary"
+                                                                  Click="@(() => EditarItem(item))" />
+                                                </span>
+                                                <span title="Remover item">
+                                                    <RadzenButton Icon="delete" Size="ButtonSize.Small"
+                                                                  ButtonStyle="ButtonStyle.Danger"
+                                                                  Click="@(() => ExcluirItem(item))" />
+                                                </span>
+                                            </div>
+                                        </Template>
+                                    </RadzenDataGridColumn>
+                                }
+                            </Columns>
+                        </RadzenDataGrid>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="pf-pedido-detalhe__footer">
+            <span title="Impressão indisponível">
+                <RadzenButton Text="Imprimir" Icon="print" ButtonStyle="ButtonStyle.Light" Disabled="true"
+                              class="pf-pedido-detalhe__imprimir" />
+            </span>
+            <RadzenButton Text="Fechar" Icon="check" ButtonStyle="ButtonStyle.Success"
+                          class="pf-pedido-detalhe__fechar" Click="@(() => DialogService.Close(true))" />
+        </div>
     </div>
 }
 else
@@ -223,13 +339,20 @@ else
 
     private bool Aberto => Pedido != null && !Pedido.DataPedido.HasValue;
     private DateTime? DataCriacaoExibicao => Pedido?.DataCriacao ?? Pedido?.DataPedido;
+    private bool PrevisaoAlterada => DataPrevisaoEntregaEdicao?.Date != Pedido?.DataPrevisaoEntrega?.Date;
+    private static string ClasseValorData(DateTime? data) => "pf-pedido-detalhe__valor pf-pedido-detalhe__valor--secundario" +
+        (data.HasValue ? " pf-pedido-detalhe__valor--preenchido" : string.Empty);
+    private static readonly Dictionary<string, object> AtributosPrevisao = new() { ["aria-label"] = "Previsão de entrega" };
 
-    private string ClasseSituacao => Pedido?.Situacao switch
+    private BadgeStyle EstiloBadgeSituacao => Pedido?.Situacao switch
     {
-        "Entregue" => "pf-badge pf-badge--delivered",
-        "Finalizado" => "pf-badge pf-badge--progress",
-        _ => "pf-badge pf-badge--open"
+        "Entregue" => BadgeStyle.Success,
+        "Finalizado" => BadgeStyle.Info,
+        _ => BadgeStyle.Warning
     };
+
+    private string ClassePrevisao => "pf-pedido-detalhe__previsao" +
+        (TemErroPrevisao("DataPrevisaoEntrega") ? " pf-field--invalid" : string.Empty);
 
     protected override async Task OnInitializedAsync()
     {
@@ -278,8 +401,8 @@ else
         await AposAlterar.InvokeAsync();
     }
 
-    private string FormatarData(DateTime? data) => data?.ToString("dd/MM/yyyy HH:mm", Cultura) ?? "—";
-    private string FormatarDataSomente(DateTime? data) => data?.ToString("dd/MM/yyyy", Cultura) ?? "—";
+    private string FormatarData(DateTime? data) => data?.ToString("dd/MM/yyyy HH:mm", Cultura) ?? "–";
+    private string FormatarDataSomente(DateTime? data) => data?.ToString("dd/MM/yyyy", Cultura) ?? "–";
 
     private string[] ErrosCriacao(string campo) => _errosCriacao.TryGetValue(campo, out var mensagens) ? mensagens : null;
     private bool TemErroCriacao(string campo) => ErrosCriacao(campo) != null;
