@@ -6,8 +6,13 @@ namespace PaperFlow.Services;
 public sealed class RelatorioMovimentoService : IRelatorioMovimentoService
 {
     private readonly IDbContextFactory<PaperFlowContext> _factory;
+    private readonly IAppClock _clock;
 
-    public RelatorioMovimentoService(IDbContextFactory<PaperFlowContext> factory) => _factory = factory;
+    public RelatorioMovimentoService(IDbContextFactory<PaperFlowContext> factory, IAppClock clock)
+    {
+        _factory = factory;
+        _clock = clock;
+    }
 
     public async Task<RelatorioMovimentoData> GerarAsync(DateTime dataReferencia, TimeSpan? periodo = null)
     {

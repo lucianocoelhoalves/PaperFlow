@@ -27,7 +27,7 @@ public sealed class MovimentoPedidosJob : IJob
     {
         var idJobAgendado = context.MergedJobDataMap.GetInt(JobConstants.IdJobAgendadoKey);
         var origem = ObterOrigem(context);
-        var referencia = ObterReferencia(origem, context);
+        var referencia = ObterReferencia(origem, context, PaperFlowTime.Now);
         var trigger = context.Trigger?.Key?.ToString() ?? context.FireInstanceId;
 
         MovimentoPedidosWorkflowResultado resultado;
@@ -86,9 +86,8 @@ public sealed class MovimentoPedidosJob : IJob
         return Enum.TryParse<JobAgendadoOrigem>(valor, out var origem) ? origem : JobAgendadoOrigem.Agendado;
     }
 
-    private static DateTime ObterReferencia(JobAgendadoOrigem origem, IJobExecutionContext context)
+    private static DateTime ObterReferencia(JobAgendadoOrigem origem, IJobExecutionContext context, DateTime agora)
     {
-        var agora = PaperFlowTime.Now;
         var comMinuto = new DateTime(agora.Year, agora.Month, agora.Day, agora.Hour, agora.Minute, 0);
         if (origem != JobAgendadoOrigem.Agendado)
         {

@@ -10,13 +10,14 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
     private static readonly TimeSpan LimiteEspera = TimeSpan.FromSeconds(10);
 
     private SqliteTestDatabase _database = null!;
+    private readonly TestAppClock _clock = new();
     private JobExecucaoService _servico = null!;
     private int _idJob;
 
     public async Task InitializeAsync()
     {
         _database = new SqliteTestDatabase();
-        _servico = new JobExecucaoService(_database.Factory);
+        _servico = new JobExecucaoService(_database.Factory, _clock);
         await _database.SeedAsync(new JobAgendadoModel
         {
             Nome = "Job de concorrência",
@@ -62,7 +63,7 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
         Func<JobExecucaoService, Task<ServiceResult>> acao)
     {
         var interceptador = new InterceptadorAtualizacaoExecucao();
-        var servico = new JobExecucaoService(new FabricaComInterceptador(_database.Options, interceptador));
+        var servico = new JobExecucaoService(new FabricaComInterceptador(_database.Options, interceptador), _clock);
         var tarefa = acao(servico);
         await interceptador.Alcancado.WaitAsync(LimiteEspera);
         return (tarefa, interceptador);
@@ -154,7 +155,7 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
     {
         var idExecucao = await CriarExecucaoAsync(
             JobExecucaoStatus.Executando,
-            PaperFlowTime.Now.AddHours(-2));
+            _clock.Now.AddHours(-2));
         var (cancelamento, porta) = await IniciarComPortaAsync(servico => servico.CancelarAsync(idExecucao));
 
         await _servico.RecuperarExecucoesInterrompidasAsync();

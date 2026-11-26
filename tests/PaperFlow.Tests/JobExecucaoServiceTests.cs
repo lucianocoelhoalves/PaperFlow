@@ -11,12 +11,13 @@ namespace PaperFlow.Tests;
 public class JobExecucaoServiceTests : IAsyncLifetime
 {
     private SqliteTestDatabase _database = null!;
+    private readonly TestAppClock _clock = new();
     private JobExecucaoService _service = null!;
 
     public Task InitializeAsync()
     {
         _database = new SqliteTestDatabase();
-        _service = new JobExecucaoService(_database.Factory);
+        _service = new JobExecucaoService(_database.Factory, _clock);
         return _database.SeedAsync(new JobAgendadoModel
         {
             Nome = "Job de teste",
@@ -56,7 +57,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
     }
 
     private JobExecucaoService CriarServicoComFalha(Exception falha) =>
-        new(new FabricaComFalha(_database.Options, falha));
+        new(new FabricaComFalha(_database.Options, falha), _clock);
 
     private static DbUpdateException CriarFalhaPostgres(string sqlState, string constraintName) =>
         new("Falha técnica de persistência.", new PostgresException(
@@ -407,7 +408,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
         var idExecucao = (await ListarAsync()).Single().IdJobExecucao;
         var servico = new JobExecucaoService(new FabricaComInterceptador(
             _database.Options,
-            new InterceptadorFalhaCommit()));
+            new InterceptadorFalhaCommit()), _clock);
 
         var resultado = await servico.RegistrarEmailAsync(
             idExecucao,
@@ -619,7 +620,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
     public async Task RecuperarExecucoesInterrompidasAsync_DeveFalharApenasExecucoesAntigas()
     {
         var id = await IdJobAsync();
-        var agora = PaperFlowTime.Now;
+        var agora = _clock.Now;
         await _database.SeedAsync(
             new JobExecucaoModel
             {
@@ -649,7 +650,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
     public async Task RecuperarExecucoesInterrompidasAsync_DeveRespeitarTodosOsEstadosETolerancia()
     {
         var id = await IdJobAsync();
-        var agora = PaperFlowTime.Now;
+        var agora = _clock.Now;
         var antigo = agora.AddHours(-2);
         var recente = agora.AddMinutes(-5);
 
@@ -708,7 +709,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
         {
             IdJobAgendado = id,
             DataReferencia = new DateTime(2026, 11, 23),
-            IniciadoEm = PaperFlowTime.Now.AddHours(-2),
+            IniciadoEm = _clock.Now.AddHours(-2),
             Status = JobExecucaoStatus.Executando,
             Resultado = "Execução iniciada."
         });
@@ -716,7 +717,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
         {
             Falha = new DbUpdateException("Falha técnica de persistência.")
         };
-        var servico = new JobExecucaoService(new FabricaComInterceptador(_database.Options, interceptador));
+        var servico = new JobExecucaoService(new FabricaComInterceptador(_database.Options, interceptador), _clock);
 
         await Assert.ThrowsAsync<DbUpdateException>(() => servico.RecuperarExecucoesInterrompidasAsync());
 
@@ -734,7 +735,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
         {
             IdJobAgendado = id,
             DataReferencia = new DateTime(2026, 11, 23),
-            IniciadoEm = PaperFlowTime.Now.AddHours(-2),
+            IniciadoEm = _clock.Now.AddHours(-2),
             Status = JobExecucaoStatus.Executando,
             Resultado = "Execução iniciada."
         });
