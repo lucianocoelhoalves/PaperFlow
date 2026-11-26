@@ -7,7 +7,12 @@ using Quartz;
 
 namespace PaperFlow.Services;
 
-public sealed class QuartzJobSchedulerService : IJobSchedulerService, IJobSchedulerConsulta, IJobSchedulerDispatch, IJobSchedulerManutencao
+public sealed class QuartzJobSchedulerService :
+    IJobSchedulerService,
+    IJobSchedulerConsulta,
+    IJobSchedulerDispatch,
+    IJobSchedulerManutencao,
+    IJobSchedulerOperacoesInternas
 {
     private const int PaginaTamanho = 200;
 
@@ -42,9 +47,15 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService, IJobSchedu
     public Task SincronizarTodosAsync() =>
         ExecutarSerializadoAsync(CancellationToken.None, SincronizarTodosInternoAsync);
 
-    public Task SincronizarAsync(JobAgendadoModel job) => SincronizarInternoAsync(job);
+    public Task SincronizarAsync(JobAgendadoModel job) =>
+        ExecutarSerializadoAsync(CancellationToken.None, _ => SincronizarInternoAsync(job));
 
-    public Task RemoverAsync(int idJobAgendado) => RemoverInternoAsync(idJobAgendado);
+    Task IJobSchedulerOperacoesInternas.SincronizarAsync(JobAgendadoModel job) => SincronizarInternoAsync(job);
+
+    public Task RemoverAsync(int idJobAgendado) =>
+        ExecutarSerializadoAsync(CancellationToken.None, _ => RemoverInternoAsync(idJobAgendado));
+
+    Task IJobSchedulerOperacoesInternas.RemoverAsync(int idJobAgendado) => RemoverInternoAsync(idJobAgendado);
 
     public Task DispararAgoraAsync(int idJobAgendado) =>
         ExecutarSerializadoAsync(CancellationToken.None, token => DispararAgoraInternoAsync(idJobAgendado));
@@ -138,7 +149,10 @@ public sealed class QuartzJobSchedulerService : IJobSchedulerService, IJobSchedu
         return await operacao(cancellationToken);
     }
 
-    public async Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids)
+    public Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids) =>
+        ExecutarSerializadoAsync(CancellationToken.None, _ => ObterAgendamentosInternoAsync(ids));
+
+    private async Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosInternoAsync(IReadOnlyList<int> ids)
     {
         var resultado = new Dictionary<int, JobAgendamentoInfo>();
 

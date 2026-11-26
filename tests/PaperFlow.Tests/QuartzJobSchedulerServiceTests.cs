@@ -11,6 +11,8 @@ namespace PaperFlow.Tests;
 
 public class QuartzJobSchedulerServiceTests : IAsyncLifetime
 {
+    private static readonly TimeSpan TempoLimite = TimeSpan.FromSeconds(10);
+
     private SqliteTestDatabase _database = null!;
     private IScheduler _scheduler = null!;
     private JobSchedulerSerialization _serializacao = null!;
@@ -1333,6 +1335,207 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task RemoverAsync_QuandoReparoEmAndamento_DeveAguardar()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+
+        await AssertSerializadasAsync(
+            () => servico.RepararAsync(),
+            () => servico.RemoverAsync(job.IdJobAgendado),
+            espiao);
+
+        Assert.Equal(1, espiao.Quantidade("UnscheduleJob"));
+        Assert.Equal(1, espiao.Quantidade("DeleteJob"));
+        var (possuiJob, triggers, _, _) = await CapturarEstadoAsync(job.IdJobAgendado);
+        Assert.False(possuiJob);
+        Assert.Equal(0, triggers);
+    }
+
+    [Fact]
+    public async Task SincronizarAsync_QuandoReparoEmAndamento_DeveAguardar()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+
+        await AssertSerializadasAsync(
+            () => servico.RepararAsync(),
+            () => servico.SincronizarAsync(job),
+            espiao);
+
+        Assert.True(espiao.Quantidade("ScheduleJob") >= 1);
+        var (possuiJob, triggers, estados, jobsBanco) = await CapturarEstadoAsync(job.IdJobAgendado);
+        Assert.True(possuiJob);
+        Assert.Equal(1, triggers);
+        Assert.Contains("Normal", estados);
+        Assert.Equal(1, jobsBanco);
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_QuandoMutacaoEmAndamento_DeveAguardar()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+
+        await AssertDiagnosticoAguardaOperacaoAsync(
+            () => servico.SincronizarAsync(job),
+            servico,
+            espiao,
+            _logger);
+    }
+
+    [Fact]
+    public async Task ObterAgendamentosAsync_QuandoMutacaoEmAndamento_DeveAguardarEObservarEstadoFinal()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        using var porta = new ManualResetEventSlim(false);
+        espiao.Porta = porta;
+        Task? mutacao = null;
+        Task<IReadOnlyDictionary<int, JobAgendamentoInfo>>? leitura = null;
+
+        try
+        {
+            mutacao = Task.Run(() => servico.SincronizarAsync(job));
+            await espiao.MutacaoIniciada.Task.WaitAsync(TempoLimite);
+
+            var leituraInvocada = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            leitura = Task.Run(() =>
+            {
+                var tarefa = servico.ObterAgendamentosAsync(new[] { job.IdJobAgendado });
+                leituraInvocada.TrySetResult();
+                return tarefa;
+            });
+            await leituraInvocada.Task.WaitAsync(TempoLimite);
+
+            Assert.False(leitura.IsCompleted);
+            Assert.Equal(1, espiao.MaximoMutacoesConcorrentes);
+
+            porta.Set();
+            var agendamentos = await leitura.WaitAsync(TempoLimite);
+            await mutacao.WaitAsync(TempoLimite);
+
+            var item = Assert.Single(agendamentos);
+            Assert.Equal(job.IdJobAgendado, item.Key);
+            Assert.True(item.Value.PossuiTrigger);
+            Assert.Equal("Agendado", item.Value.Estado);
+        }
+        finally
+        {
+            porta.Set();
+            var tarefas = new List<Task>();
+            if (mutacao != null)
+            {
+                tarefas.Add(mutacao);
+            }
+
+            if (leitura != null)
+            {
+                tarefas.Add(leitura);
+            }
+
+            await Task.WhenAll(tarefas).WaitAsync(TempoLimite);
+        }
+    }
+
+    [Fact]
+    public async Task RepararAsync_Concorrente_DeveEvitarMutacoesSimultaneas()
+    {
+        await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        using var porta = new ManualResetEventSlim(false);
+        espiao.Porta = porta;
+        Task<JobSchedulerReparo>? primeiro = null;
+        Task<JobSchedulerReparo>? segundo = null;
+
+        try
+        {
+            primeiro = Task.Run(() => servico.RepararAsync());
+            await espiao.MutacaoIniciada.Task.WaitAsync(TempoLimite);
+
+            var segundaInvocada = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            segundo = Task.Run(() =>
+            {
+                var tarefa = servico.RepararAsync();
+                segundaInvocada.TrySetResult();
+                return tarefa;
+            });
+            await segundaInvocada.Task.WaitAsync(TempoLimite);
+
+            Assert.Equal(1, espiao.Total);
+            Assert.Equal(1, espiao.MaximoMutacoesConcorrentes);
+
+            porta.Set();
+            var resultadoPrimeiro = await primeiro.WaitAsync(TempoLimite);
+            var resultadoSegundo = await segundo.WaitAsync(TempoLimite);
+
+            Assert.True(resultadoPrimeiro.Sucesso);
+            Assert.True(resultadoSegundo.Sucesso);
+            Assert.Equal(1, espiao.MaximoMutacoesConcorrentes);
+            Assert.Equal(1, espiao.Quantidade("AddJob"));
+            Assert.Equal(1, espiao.Quantidade("ScheduleJob"));
+        }
+        finally
+        {
+            porta.Set();
+            var tarefas = new List<Task>();
+            if (primeiro != null)
+            {
+                tarefas.Add(primeiro);
+            }
+
+            if (segundo != null)
+            {
+                tarefas.Add(segundo);
+            }
+
+            await Task.WhenAll(tarefas).WaitAsync(TempoLimite);
+        }
+    }
+
+    [Fact]
+    public async Task SincronizarAsync_QuandoOperacaoFalha_DeveLiberarGate()
+    {
+        var job = await CriarJobAsync();
+        var servico = CriarServicoComEspiao(out var espiao);
+        espiao.MetodoQueFalha = "ScheduleJob";
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => servico.SincronizarAsync(job));
+
+        using var posse = await _serializacao.EnterAsync().WaitAsync(TempoLimite);
+    }
+
+    [Fact]
+    public async Task DiagnosticarAsync_QuandoCanceladoEnquantoAguarda_DeveLiberarGate()
+    {
+        using var posse = await _serializacao.EnterAsync();
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => _service.DiagnosticarAsync(cancellation.Token));
+
+        posse.Dispose();
+        using var novaPosse = await _serializacao.EnterAsync().WaitAsync(TempoLimite);
+    }
+
+    [Fact]
+    public async Task EnterAsync_ComEsperaFilaECancelamento_DeveLiberarSeguinte()
+    {
+        using var serializacao = new JobSchedulerSerialization();
+        using var posse = await serializacao.EnterAsync();
+        using var cancellation = new CancellationTokenSource();
+        var primeiro = serializacao.EnterAsync(cancellation.Token);
+        var segundo = serializacao.EnterAsync();
+
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => primeiro.WaitAsync(TempoLimite));
+
+        posse.Dispose();
+        using var posseSegundo = await segundo.WaitAsync(TempoLimite);
+    }
+
+    [Fact]
     public async Task SalvarAsync_QuandoOutraEscritaEmAndamento_DeveSerializar()
     {
         var servico = CriarServicoComEspiao(out var espiao);
@@ -1439,7 +1642,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
         try
         {
             reparo = Task.Run(() => servico.RepararAsync());
-            await espiao.MutacaoIniciada.Task;
+            await espiao.MutacaoIniciada.Task.WaitAsync(TempoLimite);
 
             var diagnosticoInvocado = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             diagnostico = Task.Run(() =>
@@ -1448,15 +1651,15 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
                 diagnosticoInvocado.TrySetResult();
                 return tarefa;
             });
-            await diagnosticoInvocado.Task;
+            await diagnosticoInvocado.Task.WaitAsync(TempoLimite);
 
             Assert.DoesNotContain(
                 _logger.Entries,
                 entry => entry.Message.StartsWith("Diagnóstico de agendamentos iniciado.", StringComparison.Ordinal));
 
             porta.Set();
-            var resultado = await diagnostico;
-            var reparoResultado = await reparo;
+            var resultado = await diagnostico.WaitAsync(TempoLimite);
+            var reparoResultado = await reparo.WaitAsync(TempoLimite);
 
             Assert.True(reparoResultado.Sucesso);
             Assert.Empty(resultado.ErrosConsultas);
@@ -1478,7 +1681,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
                 tarefas.Add(diagnostico);
             }
 
-            await Task.WhenAll(tarefas);
+            await Task.WhenAll(tarefas).WaitAsync(TempoLimite);
         }
     }
 
@@ -1522,7 +1725,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
     };
 
     private JobAgendadoService CriarServicoAgendado(
-        IJobSchedulerService scheduler,
+        IJobSchedulerOperacoesInternas scheduler,
         IJobSchedulerConsulta consulta) =>
         new(
             _database.Factory,
@@ -1532,6 +1735,64 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
             _serializacao,
             new TestAppClock(),
             new TestLogger<JobAgendadoService>());
+
+    private static async Task AssertDiagnosticoAguardaOperacaoAsync(
+        Func<Task> operacaoInicial,
+        QuartzJobSchedulerService servico,
+        SchedulerMutationSpy espiao,
+        TestLogger<QuartzJobSchedulerService> logger)
+    {
+        using var porta = new ManualResetEventSlim(false);
+        espiao.Porta = porta;
+
+        Task? mutacao = null;
+        Task<JobSchedulerDiagnostico>? diagnostico = null;
+
+        try
+        {
+            mutacao = Task.Run(operacaoInicial);
+            await espiao.MutacaoIniciada.Task.WaitAsync(TempoLimite);
+
+            var diagnosticoInvocado = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            diagnostico = Task.Run(() =>
+            {
+                var tarefa = servico.DiagnosticarAsync();
+                diagnosticoInvocado.TrySetResult();
+                return tarefa;
+            });
+            await diagnosticoInvocado.Task.WaitAsync(TempoLimite);
+
+            Assert.DoesNotContain(
+                logger.Entries,
+                entry => entry.Message.StartsWith("Diagnóstico de agendamentos iniciado.", StringComparison.Ordinal));
+            Assert.Equal(1, espiao.MaximoMutacoesConcorrentes);
+
+            porta.Set();
+            var resultado = await diagnostico.WaitAsync(TempoLimite);
+            await mutacao.WaitAsync(TempoLimite);
+
+            Assert.Empty(resultado.ErrosConsultas);
+            Assert.Contains(
+                logger.Entries,
+                entry => entry.Message.StartsWith("Diagnóstico de agendamentos iniciado.", StringComparison.Ordinal));
+        }
+        finally
+        {
+            porta.Set();
+            var tarefas = new List<Task>();
+            if (mutacao != null)
+            {
+                tarefas.Add(mutacao);
+            }
+
+            if (diagnostico != null)
+            {
+                tarefas.Add(diagnostico);
+            }
+
+            await Task.WhenAll(tarefas).WaitAsync(TempoLimite);
+        }
+    }
 
     private static async Task AssertReparoAguardaOperacaoAsync(
         Func<Task> operacaoInicial,
@@ -1548,7 +1809,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
         try
         {
             tarefaInicial = Task.Run(operacaoInicial);
-            await espiao.MutacaoIniciada.Task;
+            await espiao.MutacaoIniciada.Task.WaitAsync(TempoLimite);
 
             var reparoInvocado = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             tarefaReparo = Task.Run(() =>
@@ -1557,7 +1818,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
                 reparoInvocado.TrySetResult();
                 return tarefa;
             });
-            await reparoInvocado.Task;
+            await reparoInvocado.Task.WaitAsync(TempoLimite);
 
             Assert.Equal(1, espiao.Total);
             Assert.Equal(1, espiao.MaximoMutacoesConcorrentes);
@@ -1566,8 +1827,8 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
                 entry => entry.Message.StartsWith("Reconciliação de agendamentos iniciada.", StringComparison.Ordinal));
 
             porta.Set();
-            var resultado = await tarefaReparo;
-            await tarefaInicial;
+            var resultado = await tarefaReparo.WaitAsync(TempoLimite);
+            await tarefaInicial.WaitAsync(TempoLimite);
 
             Assert.True(resultado.Sucesso);
             Assert.Equal(1, espiao.MaximoMutacoesConcorrentes);
@@ -1589,7 +1850,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
                 tarefas.Add(tarefaReparo);
             }
 
-            await Task.WhenAll(tarefas);
+            await Task.WhenAll(tarefas).WaitAsync(TempoLimite);
         }
     }
 
@@ -1602,7 +1863,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
         espiao.Porta = porta;
 
         var tarefaPrimeira = Task.Run(primeira);
-        await espiao.MutacaoIniciada.Task;
+        await espiao.MutacaoIniciada.Task.WaitAsync(TempoLimite);
 
         var segundaInvocada = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tarefaSegunda = Task.Run(() =>
@@ -1611,33 +1872,17 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
             segundaInvocada.TrySetResult();
             return tarefa;
         });
-        await segundaInvocada.Task;
+        await segundaInvocada.Task.WaitAsync(TempoLimite);
 
         porta.Set();
-        await Task.WhenAll(tarefaPrimeira, tarefaSegunda);
+        await Task.WhenAll(tarefaPrimeira, tarefaSegunda).WaitAsync(TempoLimite);
         Assert.Equal(1, espiao.MaximoMutacoesConcorrentes);
     }
 
     private sealed class JobBlocante : IJob
     {
-        private static TaskCompletionSource<bool> _iniciado = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private static TaskCompletionSource<bool> _liberar = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public static Task Iniciado => _iniciado.Task;
-
-        public static void Reset()
-        {
-            _iniciado = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _liberar = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        }
-
-        public static void Liberar() => _liberar.TrySetResult(true);
-
-        public async ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken)
-        {
-            _iniciado.TrySetResult(true);
-            await _liberar.Task.WaitAsync(cancellationToken);
-        }
+        public ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken) =>
+            ValueTask.CompletedTask;
     }
 
     private sealed class FabricaPersistenciaFalha : IDbContextFactory<PaperFlowContext>

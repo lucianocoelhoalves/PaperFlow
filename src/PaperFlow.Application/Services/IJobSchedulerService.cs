@@ -12,3 +12,9 @@ public interface IJobSchedulerService
     Task<JobSchedulerDiagnostico> DiagnosticarAsync(CancellationToken cancellationToken = default);
     Task<JobSchedulerReparo> RepararAsync(CancellationToken cancellationToken = default);
 }
+
+public interface IJobSchedulerOperacoesInternas
+{
+    Task SincronizarAsync(JobAgendadoModel job);
+    Task RemoverAsync(int idJobAgendado);
+}

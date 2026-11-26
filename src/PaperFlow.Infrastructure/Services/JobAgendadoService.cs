@@ -15,7 +15,7 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
 
     private readonly IDbContextFactory<PaperFlowContext> _factory;
     private readonly JobAgendadoValidator _validator;
-    private readonly IJobSchedulerService _scheduler;
+    private readonly IJobSchedulerOperacoesInternas _scheduler;
     private readonly IJobSchedulerConsulta _consulta;
     private readonly JobSchedulerSerialization _serializacao;
     private readonly IAppClock _clock;
@@ -24,7 +24,7 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
     public JobAgendadoService(
         IDbContextFactory<PaperFlowContext> factory,
         JobAgendadoValidator validator,
-        IJobSchedulerService scheduler,
+        IJobSchedulerOperacoesInternas scheduler,
         IJobSchedulerConsulta consulta,
         JobSchedulerSerialization serializacao,
         IAppClock clock,

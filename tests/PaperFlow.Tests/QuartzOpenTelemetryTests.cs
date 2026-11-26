@@ -58,7 +58,8 @@ public class QuartzOpenTelemetryTests
             await scheduler.Start();
             await execucaoConcluida.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-            for (var tentativa = 0; tentativa < 50; tentativa++)
+            var limite = DateTime.UtcNow.AddSeconds(1);
+            while (DateTime.UtcNow < limite)
             {
                 Assert.True(tracerProvider.ForceFlush());
                 coletores.Metricas.Limpar();

@@ -420,7 +420,8 @@ public class OpenTelemetryTests
         SpanCaptureProcessor processador,
         Func<Activity, bool> predicado)
     {
-        for (var tentativa = 0; tentativa < 50; tentativa++)
+        var limite = DateTime.UtcNow.AddSeconds(1);
+        while (DateTime.UtcNow < limite)
         {
             var span = processador.Spans.FirstOrDefault(predicado);
             if (span is not null)

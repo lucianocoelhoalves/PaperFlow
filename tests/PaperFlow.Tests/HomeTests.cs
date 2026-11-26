@@ -94,7 +94,7 @@ public class HomeTests
         DefinirMembro(pagina, "ValidadorPeriodo", new DashboardPeriodoValidator());
         DefinirMembro(pagina, "Periodo", DashboardPeriodo.Personalizado);
         DefinirMembro(pagina, "DataInicial", null);
-        DefinirMembro(pagina, "DataFinal", PaperFlowTime.Now.Date);
+        DefinirMembro(pagina, "DataFinal", new DateTime(2026, 11, 26));
 
         await InvocarCarregarAsync(pagina);
 

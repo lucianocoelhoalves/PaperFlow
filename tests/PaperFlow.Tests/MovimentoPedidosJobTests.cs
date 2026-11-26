@@ -42,9 +42,10 @@ public class MovimentoPedidosJobTests
     public async Task Execute_DeveDelegarDadosDoContextoAoWorkflow()
     {
         var (job, contexto, workflow, _) = CriarJob();
+        using var cancellation = new CancellationTokenSource();
         var antes = PaperFlowTime.Now;
 
-        await job.Execute(contexto, CancellationToken.None);
+        await job.Execute(contexto, cancellation.Token);
 
         var depois = PaperFlowTime.Now;
         var chamada = workflow.Chamada;
@@ -52,7 +53,9 @@ public class MovimentoPedidosJobTests
         Assert.Equal(123, chamada.IdJobAgendado);
         Assert.Equal(JobAgendadoOrigem.Manual, chamada.Origem);
         Assert.Equal("fire-teste", chamada.JobTrigger);
-        Assert.Equal(CancellationToken.None, chamada.Token);
+        Assert.Equal(cancellation.Token, chamada.Token);
+        Assert.True(chamada.Token.CanBeCanceled);
+        Assert.False(chamada.Token.IsCancellationRequested);
         Assert.Equal(0, chamada.DataReferencia.Second);
         Assert.Equal(0, chamada.DataReferencia.Millisecond);
         Assert.InRange(

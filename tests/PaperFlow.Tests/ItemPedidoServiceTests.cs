@@ -304,7 +304,7 @@ public class ItemPedidoServiceTests : IAsyncLifetime
     public async Task SalvarAsync_PedidoFechado_DeveRetornarErro()
     {
         var clienteId = await SeedClienteAsync();
-        var pedidoId = await SeedPedidoAsync(clienteId, dataPedido: DateTime.UtcNow);
+        var pedidoId = await SeedPedidoAsync(clienteId, dataPedido: new DateTime(2026, 11, 23));
         var idCategoria = await SeedCategoriaAsync();
         var produtoId = await SeedProdutoAsync("Produto", idCategoria);
 
@@ -437,7 +437,7 @@ public class ItemPedidoServiceTests : IAsyncLifetime
     public async Task ExcluirAsync_PedidoFechado_DeveBloquear()
     {
         var clienteId = await SeedClienteAsync();
-        var pedidoId = await SeedPedidoAsync(clienteId, valorTotal: 999, dataPedido: DateTime.UtcNow);
+        var pedidoId = await SeedPedidoAsync(clienteId, valorTotal: 999, dataPedido: new DateTime(2026, 11, 23));
         var idCategoria = await SeedCategoriaAsync();
         var produtoUm = await SeedProdutoAsync("Um", idCategoria);
         var produtoDois = await SeedProdutoAsync("Dois", idCategoria);

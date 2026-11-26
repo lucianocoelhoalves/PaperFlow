@@ -48,7 +48,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
         {
             IdJobAgendado = id,
             DataReferencia = new DateTime(2026, 11, 23),
-            IniciadoEm = iniciadoEm ?? PaperFlowTime.Now.AddMinutes(-5),
+            IniciadoEm = iniciadoEm ?? _clock.Now.AddMinutes(-5),
             Status = status,
             Resultado = "Execução iniciada."
         });
@@ -294,7 +294,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
         {
             IdJobAgendado = id,
             DataReferencia = new DateTime(2026, 11, 23),
-            IniciadoEm = PaperFlowTime.Now.AddMinutes(-5),
+            IniciadoEm = _clock.Now.AddMinutes(-5),
             Status = JobExecucaoStatus.Executando,
             QuantidadePedidos = 3,
             Pacotes = 7,
@@ -358,7 +358,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
         {
             IdJobAgendado = id,
             DataReferencia = new DateTime(2026, 11, 23),
-            IniciadoEm = PaperFlowTime.Now.AddMinutes(-5),
+            IniciadoEm = _clock.Now.AddMinutes(-5),
             Status = JobExecucaoStatus.Executando,
             QuantidadePedidos = 3,
             Pacotes = 7,
@@ -401,7 +401,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
         {
             IdJobAgendado = id,
             DataReferencia = new DateTime(2026, 11, 23),
-            IniciadoEm = PaperFlowTime.Now.AddMinutes(-5),
+            IniciadoEm = _clock.Now.AddMinutes(-5),
             Status = JobExecucaoStatus.Executando,
             Resultado = "Execução iniciada."
         });
@@ -599,7 +599,7 @@ public class JobExecucaoServiceTests : IAsyncLifetime
     public async Task RecuperarExecucoesInterrompidasAsync_NaoDeveAlterarExecucoesCanceladas()
     {
         var id = await IdJobAsync();
-        var agora = PaperFlowTime.Now;
+        var agora = _clock.Now;
         await _database.SeedAsync(new JobExecucaoModel
         {
             IdJobAgendado = id,

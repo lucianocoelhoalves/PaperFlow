@@ -363,6 +363,10 @@ public sealed class PedidoService : IPedidoService
 
             return ServiceResult.Fail("Somente pedidos entregues podem ser reabertos.");
         }
+        catch (PostgresException ex) when (EhConflitoPedidoAberto(ex))
+        {
+            return ServiceResult.Fail(MensagemConflitoPedidoAberto);
+        }
         catch (DbUpdateException ex) when (EhConflitoPedidoAberto(ex))
         {
             return ServiceResult.Fail(MensagemConflitoPedidoAberto);
@@ -372,6 +376,10 @@ public sealed class PedidoService : IPedidoService
             return ServiceResult.Fail("Não foi possível reabrir o pedido.");
         }
     }
+
+    private static bool EhConflitoPedidoAberto(PostgresException exception) =>
+        exception.SqlState == PostgresErrorCodes.UniqueViolation
+        && string.Equals(exception.ConstraintName, IndicePedidoAbertoPorCliente, StringComparison.Ordinal);
 
     private static bool EhConflitoPedidoAberto(DbUpdateException exception)
     {
@@ -387,9 +395,7 @@ public sealed class PedidoService : IPedidoService
                 continue;
             }
 
-            if (atual is PostgresException postgres
-                && postgres.SqlState == PostgresErrorCodes.UniqueViolation
-                && string.Equals(postgres.ConstraintName, IndicePedidoAbertoPorCliente, StringComparison.Ordinal))
+            if (atual is PostgresException postgres && EhConflitoPedidoAberto(postgres))
             {
                 return true;
             }

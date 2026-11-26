@@ -75,6 +75,10 @@ public sealed class SmtpEmailService : IEmailService
                 resultado = SmtpInstrumentation.ResultSuccess;
                 return ServiceResult.Ok("E-mail enviado com sucesso.");
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 resultado = SmtpInstrumentation.ResultFailure;

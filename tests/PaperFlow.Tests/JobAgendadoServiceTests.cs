@@ -13,6 +13,8 @@ public class JobAgendadoServiceTests : IAsyncLifetime
         "Os dados do job foram salvos, mas a sincronização do agendamento falhou. " +
         "O agendamento pode não estar ativo até a próxima inicialização.";
 
+    private static readonly TimeSpan TempoLimite = TimeSpan.FromSeconds(10);
+
     private SqliteTestDatabase _database = null!;
     private SchedulerFalso _scheduler = null!;
     private SchedulerConsultaFalso _consulta = null!;
@@ -526,7 +528,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
         _scheduler.AoRemover = async () =>
         {
             quartzRemovido.TrySetResult();
-            await liberarExclusao.Task;
+            await liberarExclusao.Task.WaitAsync(TempoLimite);
         };
 
         Task<ServiceResult>? exclusao = null;
@@ -535,10 +537,10 @@ public class JobAgendadoServiceTests : IAsyncLifetime
         try
         {
             exclusao = Task.Run(() => _service.ExcluirAsync(job.IdJobAgendado));
-            await quartzRemovido.Task;
+            await quartzRemovido.Task.WaitAsync(TempoLimite);
 
             reparo = Task.Run(() => _scheduler.RepararAsync());
-            await _scheduler.ReparoIniciado.Task;
+            await _scheduler.ReparoIniciado.Task.WaitAsync(TempoLimite);
 
             Assert.Equal(0, _scheduler.Reparos);
             Assert.Equal(new[] { job.IdJobAgendado }, _scheduler.Removidos);
@@ -558,7 +560,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
                 tarefas.Add(reparo);
             }
 
-            await Task.WhenAll(tarefas);
+            await Task.WhenAll(tarefas).WaitAsync(TempoLimite);
         }
 
         Assert.True((await exclusao!).Success);
@@ -566,7 +568,107 @@ public class JobAgendadoServiceTests : IAsyncLifetime
         Assert.Empty(await ListarJobsAsync());
     }
 
-    private sealed class SchedulerFalso : IJobSchedulerService
+    [Fact]
+    public async Task SalvarAsync_QuandoEntreBancoEQuartz_DeveImpedirRepararAsync()
+    {
+        var sincronizado = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var liberarSalvamento = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scheduler.Serializacao = _serializacao;
+        _scheduler.AoSincronizar = async () =>
+        {
+            sincronizado.TrySetResult();
+            await liberarSalvamento.Task.WaitAsync(TempoLimite);
+        };
+
+        Task<ServiceResult<JobAgendadoModel>>? salvamento = null;
+        Task<JobSchedulerReparo>? reparo = null;
+
+        try
+        {
+            salvamento = Task.Run(() => _service.SalvarAsync(NovoJob("Job salvo sob gate"), true));
+            await sincronizado.Task.WaitAsync(TempoLimite);
+
+            reparo = Task.Run(() => _scheduler.RepararAsync());
+            await _scheduler.ReparoIniciado.Task.WaitAsync(TempoLimite);
+
+            Assert.Equal(0, _scheduler.Reparos);
+            Assert.Single(_scheduler.Sincronizados);
+            Assert.Single(await ListarJobsAsync());
+        }
+        finally
+        {
+            liberarSalvamento.TrySetResult();
+            var tarefas = new List<Task>();
+            if (salvamento != null)
+            {
+                tarefas.Add(salvamento);
+            }
+
+            if (reparo != null)
+            {
+                tarefas.Add(reparo);
+            }
+
+            await Task.WhenAll(tarefas).WaitAsync(TempoLimite);
+        }
+
+        Assert.True((await salvamento!).Success);
+        Assert.Equal(1, _scheduler.Reparos);
+        Assert.Single(await ListarJobsAsync());
+    }
+
+    [Fact]
+    public async Task AlternarAtivoAsync_QuandoEntreBancoEQuartz_DeveImpedirRepararAsync()
+    {
+        await _database.SeedAsync(NovoJob());
+        var job = Assert.Single(await ListarJobsAsync());
+        var sincronizado = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var liberarAlternancia = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scheduler.Serializacao = _serializacao;
+        _scheduler.AoSincronizar = async () =>
+        {
+            sincronizado.TrySetResult();
+            await liberarAlternancia.Task.WaitAsync(TempoLimite);
+        };
+
+        Task<ServiceResult>? alternancia = null;
+        Task<JobSchedulerReparo>? reparo = null;
+
+        try
+        {
+            alternancia = Task.Run(() => _service.AlternarAtivoAsync(job.IdJobAgendado, false));
+            await sincronizado.Task.WaitAsync(TempoLimite);
+
+            reparo = Task.Run(() => _scheduler.RepararAsync());
+            await _scheduler.ReparoIniciado.Task.WaitAsync(TempoLimite);
+
+            Assert.Equal(0, _scheduler.Reparos);
+            Assert.Single(_scheduler.Sincronizados);
+            Assert.False(Assert.Single(await ListarJobsAsync()).Ativo);
+        }
+        finally
+        {
+            liberarAlternancia.TrySetResult();
+            var tarefas = new List<Task>();
+            if (alternancia != null)
+            {
+                tarefas.Add(alternancia);
+            }
+
+            if (reparo != null)
+            {
+                tarefas.Add(reparo);
+            }
+
+            await Task.WhenAll(tarefas).WaitAsync(TempoLimite);
+        }
+
+        Assert.True((await alternancia!).Success);
+        Assert.Equal(1, _scheduler.Reparos);
+        Assert.False(Assert.Single(await ListarJobsAsync()).Ativo);
+    }
+
+    private sealed class SchedulerFalso : IJobSchedulerService, IJobSchedulerOperacoesInternas
     {
         public List<JobAgendadoModel> Sincronizados { get; } = new();
         public List<int> Removidos { get; } = new();
@@ -575,13 +677,14 @@ public class JobAgendadoServiceTests : IAsyncLifetime
         public bool FalharSincronizacao { get; set; }
         public bool FalharRemocao { get; set; }
         public JobSchedulerSerialization? Serializacao { get; set; }
+        public Func<Task>? AoSincronizar { get; set; }
         public Func<Task>? AoRemover { get; set; }
         public TaskCompletionSource ReparoIniciado { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Exception Excecao { get; set; } = new InvalidOperationException("Falha interna senha=123");
 
         public Task SincronizarTodosAsync() => Task.CompletedTask;
 
-        public Task SincronizarAsync(JobAgendadoModel job)
+        public async Task SincronizarAsync(JobAgendadoModel job)
         {
             Sincronizados.Add(job);
             if (FalharSincronizacao)
@@ -589,7 +692,10 @@ public class JobAgendadoServiceTests : IAsyncLifetime
                 throw Excecao;
             }
 
-            return Task.CompletedTask;
+            if (AoSincronizar != null)
+            {
+                await AoSincronizar();
+            }
         }
 
         public async Task RemoverAsync(int idJobAgendado)

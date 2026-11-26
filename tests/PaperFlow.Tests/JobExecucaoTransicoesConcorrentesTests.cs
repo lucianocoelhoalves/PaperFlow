@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using PaperFlow.Models;
 using PaperFlow.Services;
 using PaperFlow.Services.Enums;
@@ -41,6 +43,30 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
         return await context.JobExecucoes.AsNoTracking().Include(item => item.Emails).ToListAsync();
     }
 
+    private static async Task AguardarAsync(Task tarefa, string operacao)
+    {
+        try
+        {
+            await tarefa.WaitAsync(LimiteEspera);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
+        }
+    }
+
+    private static async Task<T> AguardarAsync<T>(Task<T> tarefa, string operacao)
+    {
+        try
+        {
+            return await tarefa.WaitAsync(LimiteEspera);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
+        }
+    }
+
     private async Task<int> CriarExecucaoAsync(
         JobExecucaoStatus status,
         DateTime? iniciadoEm = null,
@@ -50,7 +76,7 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
         {
             IdJobAgendado = _idJob,
             DataReferencia = referencia ?? new DateTime(2026, 11, 23),
-            IniciadoEm = iniciadoEm ?? PaperFlowTime.Now.AddMinutes(-5),
+            IniciadoEm = iniciadoEm ?? _clock.Now.AddMinutes(-5),
             Status = status,
             Resultado = "Execução iniciada."
         };
@@ -65,7 +91,7 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
         var interceptador = new InterceptadorAtualizacaoExecucao();
         var servico = new JobExecucaoService(new FabricaComInterceptador(_database.Options, interceptador), _clock);
         var tarefa = acao(servico);
-        await interceptador.Alcancado.WaitAsync(LimiteEspera);
+        await AguardarAsync(interceptador.Alcancado, "a barreira de atualização de execução");
         return (tarefa, interceptador);
     }
 
@@ -77,16 +103,18 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
             idExecucao,
             new JobExecucaoConclusao { Resultado = "Conclusão concorrente." }));
 
-        var falha = await _servico.FalharAsync(
-            idExecucao,
-            new JobExecucaoResultado(JobExecucaoResultadoCategoria.ValidacaoNegocio, "Falha concorrente."));
+        var falha = await AguardarAsync(
+            _servico.FalharAsync(
+                idExecucao,
+                new JobExecucaoResultado(JobExecucaoResultadoCategoria.ValidacaoNegocio, "Falha concorrente.")),
+            "FalharAsync (operação concorrente)");
         porta.Liberar();
-        var resultadoConclusao = await conclusao;
+        var resultadoConclusao = await AguardarAsync(conclusao, "ConcluirAsync (operação com barreira)");
 
         Assert.True(falha.Success);
         Assert.False(resultadoConclusao.Success);
         Assert.Equal("Execução já encerrada; conclusão ignorada.", resultadoConclusao.Message);
-        var execucao = Assert.Single(await ListarAsync());
+        var execucao = Assert.Single(await AguardarAsync(ListarAsync(), "listagem de execuções"));
         Assert.Equal(JobExecucaoStatus.Falhou, execucao.Status);
         Assert.Equal("Falha concorrente.", execucao.Resultado);
     }
@@ -99,14 +127,16 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
             idExecucao,
             new JobExecucaoConclusao { Resultado = "Conclusão concorrente." }));
 
-        var cancelamento = await _servico.CancelarAsync(idExecucao);
+        var cancelamento = await AguardarAsync(
+            _servico.CancelarAsync(idExecucao),
+            "CancelarAsync (operação concorrente)");
         porta.Liberar();
-        var resultadoConclusao = await conclusao;
+        var resultadoConclusao = await AguardarAsync(conclusao, "ConcluirAsync (operação com barreira)");
 
         Assert.True(cancelamento.Success);
         Assert.False(resultadoConclusao.Success);
         Assert.Equal("Execução já encerrada; conclusão ignorada.", resultadoConclusao.Message);
-        var execucao = Assert.Single(await ListarAsync());
+        var execucao = Assert.Single(await AguardarAsync(ListarAsync(), "listagem de execuções"));
         Assert.Equal(JobExecucaoStatus.Cancelado, execucao.Status);
         Assert.Equal("Execução cancelada.", execucao.Resultado);
     }
@@ -119,14 +149,16 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
             idExecucao,
             new JobExecucaoResultado(JobExecucaoResultadoCategoria.Email, "Falha concorrente.")));
 
-        var cancelamento = await _servico.CancelarAsync(idExecucao);
+        var cancelamento = await AguardarAsync(
+            _servico.CancelarAsync(idExecucao),
+            "CancelarAsync (operação concorrente)");
         porta.Liberar();
-        var resultadoFalha = await falha;
+        var resultadoFalha = await AguardarAsync(falha, "FalharAsync (operação com barreira)");
 
         Assert.True(cancelamento.Success);
         Assert.False(resultadoFalha.Success);
         Assert.Equal("Execução já encerrada; falha ignorada.", resultadoFalha.Message);
-        var execucao = Assert.Single(await ListarAsync());
+        var execucao = Assert.Single(await AguardarAsync(ListarAsync(), "listagem de execuções"));
         Assert.Equal(JobExecucaoStatus.Cancelado, execucao.Status);
         Assert.Equal("Execução cancelada.", execucao.Resultado);
     }
@@ -137,15 +169,17 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
         var idExecucao = await CriarExecucaoAsync(JobExecucaoStatus.Executando);
         var (primeira, porta) = await IniciarComPortaAsync(servico => servico.CancelarAsync(idExecucao));
 
-        var segunda = await _servico.CancelarAsync(idExecucao);
+        var segunda = await AguardarAsync(
+            _servico.CancelarAsync(idExecucao),
+            "segunda chamada de CancelarAsync");
         porta.Liberar();
-        var resultadoPrimeira = await primeira;
+        var resultadoPrimeira = await AguardarAsync(primeira, "primeira chamada de CancelarAsync");
 
         Assert.True(resultadoPrimeira.Success);
         Assert.True(segunda.Success);
         Assert.Equal("Execução cancelada.", resultadoPrimeira.Message);
         Assert.Equal("Execução cancelada.", segunda.Message);
-        var execucao = Assert.Single(await ListarAsync());
+        var execucao = Assert.Single(await AguardarAsync(ListarAsync(), "listagem de execuções"));
         Assert.Equal(JobExecucaoStatus.Cancelado, execucao.Status);
         Assert.Equal("Execução cancelada.", execucao.Resultado);
     }
@@ -158,13 +192,15 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
             _clock.Now.AddHours(-2));
         var (cancelamento, porta) = await IniciarComPortaAsync(servico => servico.CancelarAsync(idExecucao));
 
-        await _servico.RecuperarExecucoesInterrompidasAsync();
+        await AguardarAsync(
+            _servico.RecuperarExecucoesInterrompidasAsync(),
+            "RecuperarExecucoesInterrompidasAsync (operação concorrente)");
         porta.Liberar();
-        var resultadoCancelamento = await cancelamento;
+        var resultadoCancelamento = await AguardarAsync(cancelamento, "CancelarAsync (operação com barreira)");
 
         Assert.False(resultadoCancelamento.Success);
         Assert.Equal("Execução já encerrada; cancelamento ignorado.", resultadoCancelamento.Message);
-        var execucao = Assert.Single(await ListarAsync());
+        var execucao = Assert.Single(await AguardarAsync(ListarAsync(), "listagem de execuções"));
         Assert.Equal(JobExecucaoStatus.Falhou, execucao.Status);
         Assert.Equal("Execução interrompida pela aplicação.", execucao.ErroDetalhes);
         Assert.Equal("A execução falhou.", execucao.Resultado);
@@ -174,66 +210,120 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
     public async Task RegistrarEmailAsync_E_CancelarAsync_Concorrentes_UmaTransicaoValidaPrevalece()
     {
         var idExecucao = await CriarExecucaoAsync(JobExecucaoStatus.Executando);
-        var registro = _servico.RegistrarEmailAsync(
+        var (cancelamento, porta) = await IniciarComPortaAsync(servico => servico.CancelarAsync(idExecucao));
+
+        var tarefaRegistro = _servico.RegistrarEmailAsync(
             idExecucao,
             "destino@example.com",
             "Relatório",
             JobEmailStatus.Falhou,
             "segredo SMTP");
-        var cancelamento = _servico.CancelarAsync(idExecucao);
+        var registro = await AguardarAsync(
+            tarefaRegistro,
+            "RegistrarEmailAsync (operação concorrente)");
+        Assert.False(cancelamento.IsCompleted);
+        porta.Liberar();
 
-        var resultados = await Task.WhenAll(registro, cancelamento);
-        var resultadoRegistro = resultados[0];
-        var resultadoCancelamento = resultados[1];
+        var resultados = await AguardarAsync(
+            Task.WhenAll(cancelamento, tarefaRegistro),
+            "conclusão de CancelarAsync e RegistrarEmailAsync concorrentes");
+        var resultadoCancelamento = resultados[0];
+        var resultadoRegistro = resultados[1];
 
         Assert.Equal(1, resultados.Count(resultado => resultado.Success));
-        var execucao = Assert.Single(await ListarAsync());
-        Assert.Contains(execucao.Status, new[] { JobExecucaoStatus.Cancelado, JobExecucaoStatus.Falhou });
+        Assert.True(resultadoRegistro.Success);
+        Assert.Equal("Falha de envio registrada no histórico.", resultadoRegistro.Message);
+        Assert.False(resultadoCancelamento.Success);
+        Assert.Equal("Execução já encerrada; cancelamento ignorado.", resultadoCancelamento.Message);
 
-        if (execucao.Status == JobExecucaoStatus.Falhou)
-        {
-            Assert.True(resultadoRegistro.Success);
-            Assert.False(resultadoCancelamento.Success);
-            Assert.Equal("Falha de envio registrada no histórico.", resultadoRegistro.Message);
-            var email = Assert.Single(execucao.Emails);
-            Assert.Equal("destino@example.com", email.Destinatario);
-            Assert.Equal(JobEmailStatus.Falhou, email.Status);
-        }
-        else
-        {
-            Assert.True(resultadoCancelamento.Success);
-            Assert.False(resultadoRegistro.Success);
-            Assert.Equal("Execução já encerrada; registro de e-mail ignorado.", resultadoRegistro.Message);
-            Assert.Empty(execucao.Emails);
-        }
+        var execucao = Assert.Single(await AguardarAsync(ListarAsync(), "listagem de execuções"));
+        Assert.Equal(JobExecucaoStatus.Falhou, execucao.Status);
+        Assert.Equal("Não foi possível enviar o e-mail.", execucao.Resultado);
+        var email = Assert.Single(execucao.Emails);
+        Assert.Equal("destino@example.com", email.Destinatario);
+        Assert.Equal(JobEmailStatus.Falhou, email.Status);
     }
 
     [Fact]
     public async Task DuasChamadasDeRegistrarEmailAsync_Concorrentes_UmaTransicaoValidaPrevalece()
     {
         var idExecucao = await CriarExecucaoAsync(JobExecucaoStatus.Executando);
-        var primeiro = _servico.RegistrarEmailAsync(
+        var barreira = new BarreiraInicioTransacao();
+        var fabrica = new FabricaComInterceptador(_database.Options, barreira);
+        var primeiroServico = new JobExecucaoService(fabrica, _clock);
+        var segundoServico = new JobExecucaoService(fabrica, _clock);
+        var primeiro = primeiroServico.RegistrarEmailAsync(
             idExecucao,
             "primeiro@example.com",
             "Relatório",
             JobEmailStatus.Falhou,
             "segredo SMTP 1");
-        var segundo = _servico.RegistrarEmailAsync(
+        var segundo = segundoServico.RegistrarEmailAsync(
             idExecucao,
             "segundo@example.com",
             "Relatório",
             JobEmailStatus.Falhou,
             "segredo SMTP 2");
 
-        var resultados = await Task.WhenAll(primeiro, segundo);
+        await AguardarAsync(
+            barreira.AmbasIniciadas,
+            "início simultâneo das transações das duas chamadas de RegistrarEmailAsync");
+        Assert.False(primeiro.IsCompleted);
+        Assert.False(segundo.IsCompleted);
 
-        Assert.Equal(1, resultados.Count(resultado => resultado.Success));
-        var execucao = Assert.Single(await ListarAsync());
+        barreira.LiberarPrimeira();
+        var resultadoPrimeiro = await AguardarAsync(primeiro, "primeira chamada de RegistrarEmailAsync");
+        barreira.LiberarSegunda();
+        var resultadoSegundo = await AguardarAsync(segundo, "segunda chamada de RegistrarEmailAsync");
+
+        Assert.True(resultadoPrimeiro.Success);
+        Assert.Equal("Falha de envio registrada no histórico.", resultadoPrimeiro.Message);
+        Assert.False(resultadoSegundo.Success);
+        Assert.Equal("Execução já encerrada; registro de e-mail ignorado.", resultadoSegundo.Message);
+
+        var execucao = Assert.Single(await AguardarAsync(ListarAsync(), "listagem de execuções"));
         Assert.Equal(JobExecucaoStatus.Falhou, execucao.Status);
         Assert.Equal("Não foi possível enviar o e-mail.", execucao.Resultado);
         var email = Assert.Single(execucao.Emails);
-        Assert.Contains(email.Destinatario, new[] { "primeiro@example.com", "segundo@example.com" });
+        Assert.Equal("primeiro@example.com", email.Destinatario);
         Assert.Equal(JobEmailStatus.Falhou, email.Status);
         Assert.Equal("Não foi possível enviar o e-mail.", email.Erro);
+    }
+
+    private sealed class BarreiraInicioTransacao : DbTransactionInterceptor
+    {
+        private readonly TaskCompletionSource _ambasIniciadas = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource[] _liberacoes =
+        {
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        private int _ordem;
+
+        public Task AmbasIniciadas => _ambasIniciadas.Task;
+
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection,
+            TransactionStartingEventData eventData,
+            InterceptionResult<DbTransaction> result,
+            CancellationToken cancellationToken = default)
+        {
+            var ordem = Interlocked.Increment(ref _ordem);
+            if (ordem is 1 or 2)
+            {
+                if (ordem == 2)
+                {
+                    _ambasIniciadas.TrySetResult();
+                }
+
+                await _liberacoes[ordem - 1].Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
+        }
+
+        public void LiberarPrimeira() => _liberacoes[0].TrySetResult();
+
+        public void LiberarSegunda() => _liberacoes[1].TrySetResult();
     }
 }

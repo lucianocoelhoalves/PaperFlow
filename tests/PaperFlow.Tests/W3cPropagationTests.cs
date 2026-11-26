@@ -11,6 +11,7 @@ using Quartz.Diagnostics;
 
 namespace PaperFlow.Tests;
 
+[Collection("OpenTelemetry")]
 public class W3cPropagationTests
 {
     [Fact]
@@ -223,7 +224,6 @@ public class W3cPropagationTests
     private static async Task<ActivityContext> OperacaoAssincronaAsync()
     {
         await Task.Yield();
-        await Task.Delay(1);
         return (Activity.Current ?? throw new InvalidOperationException("Activity.Current perdido.")).Context;
     }
 

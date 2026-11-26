@@ -26,6 +26,17 @@ public class QuartzConsultaDiTests
     }
 
     [Fact]
+    public void InterfaceInterna_DeveExporApenasSincronizarERemover()
+    {
+        var metodos = typeof(IJobSchedulerOperacoesInternas).GetMethods();
+
+        Assert.Equal(
+            new[] { "RemoverAsync", "SincronizarAsync" },
+            metodos.Select(metodo => metodo.Name).OrderBy(nome => nome).ToArray());
+        Assert.Contains(typeof(IJobSchedulerOperacoesInternas), typeof(QuartzJobSchedulerService).GetInterfaces());
+    }
+
+    [Fact]
     public void InterfaceDeRecuperacao_DeveExporApenasRecuperarExecucoesInterrompidasAsync()
     {
         var metodo = Assert.Single(typeof(IJobExecucaoRecuperacao).GetMethods());
@@ -91,6 +102,7 @@ public class QuartzConsultaDiTests
         servicos.AddScoped<IMovimentoPedidosWorkflowService>(provider => provider.GetRequiredService<MovimentoPedidosWorkflowService>());
         servicos.AddSingleton<QuartzJobSchedulerService>(_ => scheduler);
         servicos.AddSingleton<IJobSchedulerService>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
+        servicos.AddSingleton<IJobSchedulerOperacoesInternas>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
         servicos.AddSingleton<IJobSchedulerConsulta>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
         servicos.AddSingleton<IJobSchedulerDispatch>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
         servicos.AddSingleton<IJobSchedulerManutencao>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
@@ -106,6 +118,7 @@ public class QuartzConsultaDiTests
         AssertLifetime(servicos, typeof(IMovimentoPedidosWorkflowService), ServiceLifetime.Scoped);
         AssertLifetime(servicos, typeof(QuartzJobSchedulerService), ServiceLifetime.Singleton);
         AssertLifetime(servicos, typeof(IJobSchedulerService), ServiceLifetime.Singleton);
+        AssertLifetime(servicos, typeof(IJobSchedulerOperacoesInternas), ServiceLifetime.Singleton);
         AssertLifetime(servicos, typeof(IJobSchedulerConsulta), ServiceLifetime.Singleton);
         AssertLifetime(servicos, typeof(IJobSchedulerDispatch), ServiceLifetime.Singleton);
         AssertLifetime(servicos, typeof(IJobSchedulerManutencao), ServiceLifetime.Singleton);
@@ -124,6 +137,7 @@ public class QuartzConsultaDiTests
         Assert.Same(workflow, escopo.ServiceProvider.GetRequiredService<IMovimentoPedidosWorkflowService>());
         Assert.Same(scheduler, provider.GetRequiredService<QuartzJobSchedulerService>());
         Assert.Same(scheduler, provider.GetRequiredService<IJobSchedulerService>());
+        Assert.Same(scheduler, provider.GetRequiredService<IJobSchedulerOperacoesInternas>());
         Assert.Same(scheduler, provider.GetRequiredService<IJobSchedulerConsulta>());
         Assert.Same(scheduler, provider.GetRequiredService<IJobSchedulerDispatch>());
         Assert.Same(scheduler, provider.GetRequiredService<IJobSchedulerManutencao>());

@@ -88,6 +88,7 @@ builder.Services.AddScoped<MovimentoPedidosWorkflowService>();
 builder.Services.AddScoped<IMovimentoPedidosWorkflowService>(provider => provider.GetRequiredService<MovimentoPedidosWorkflowService>());
 builder.Services.AddSingleton<QuartzJobSchedulerService>();
 builder.Services.AddSingleton<IJobSchedulerService>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
+builder.Services.AddSingleton<IJobSchedulerOperacoesInternas>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
 builder.Services.AddSingleton<IJobSchedulerConsulta>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
 builder.Services.AddSingleton<IJobSchedulerDispatch>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());
 builder.Services.AddSingleton<IJobSchedulerManutencao>(provider => provider.GetRequiredService<QuartzJobSchedulerService>());

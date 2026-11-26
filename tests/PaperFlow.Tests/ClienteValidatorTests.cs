@@ -128,7 +128,7 @@ public class ClienteValidatorTests
         cliente.Email = "email-invalido";
         cliente.Senha = null!;
         cliente.CPF = "123";
-        cliente.DataNascimento = DateTime.Now.AddDays(1);
+        cliente.DataNascimento = new DateTime(2026, 11, 26);
 
         var erros = _validator.Validate(cliente, inclusao: true);
 

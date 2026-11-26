@@ -99,6 +99,21 @@ public class MovimentoPedidosWorkflowServiceTests
     }
 
     [Fact]
+    public async Task ExecutarAsync_DevePropagarTokenDoChamadorAoServicoDeEmail()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var (servico, _, email) = CriarServico();
+
+        var resultado = await ExecutarAsync(servico, cancellationToken: cancellation.Token);
+
+        Assert.Null(resultado.Falha);
+        var envio = Assert.Single(email.Envios);
+        Assert.Equal(cancellation.Token, envio.Token);
+        Assert.True(envio.Token.CanBeCanceled);
+        Assert.False(envio.Token.IsCancellationRequested);
+    }
+
+    [Fact]
     public async Task ExecutarAsync_IdJobAgendadoInvalido_NaoDeveIniciarExecucao()
     {
         var (servico, execucoes, email) = CriarServico();

@@ -6,6 +6,7 @@ namespace PaperFlow.Tests;
 
 public class SchedulerMutationSpy : DispatchProxy
 {
+    private static readonly TimeSpan TempoLimitePorta = TimeSpan.FromSeconds(10);
     private static readonly HashSet<string> MetodosComMutacao = new(StringComparer.Ordinal)
     {
         "AddJob",
@@ -89,7 +90,17 @@ public class SchedulerMutationSpy : DispatchProxy
                 if (Porta != null && Interlocked.Exchange(ref _portaConsumida, 1) == 0)
                 {
                     MutacaoIniciada.TrySetResult();
-                    Porta.Wait();
+                    using var prazo = new CancellationTokenSource(TempoLimitePorta);
+                    try
+                    {
+                        Porta.Wait(Timeout.InfiniteTimeSpan, prazo.Token);
+                    }
+                    catch (OperationCanceledException ex)
+                    {
+                        throw new TimeoutException(
+                            "Tempo limite excedido na barreira de mutação do agendador.",
+                            ex);
+                    }
                 }
 
                 if (DeveFalhar(nome, args))
