@@ -16,7 +16,7 @@ public class DashboardServiceTests : IAsyncLifetime
     public Task InitializeAsync()
     {
         _database = new SqliteTestDatabase();
-        _service = new DashboardService(_database.Factory);
+        _service = new DashboardService(_database.Factory, new TestAppClock());
         return Task.CompletedTask;
     }
 

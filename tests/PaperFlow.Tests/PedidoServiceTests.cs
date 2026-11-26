@@ -17,7 +17,7 @@ public class PedidoServiceTests : IAsyncLifetime
     public Task InitializeAsync()
     {
         _database = new SqliteTestDatabase();
-        _service = new PedidoService(_database.Factory, new PedidoValidator());
+        _service = new PedidoService(_database.Factory, new PedidoValidator(), new TestAppClock());
         return Task.CompletedTask;
     }
 
@@ -138,7 +138,7 @@ public class PedidoServiceTests : IAsyncLifetime
     {
         var interceptador = new InterceptadorFalha(excecao, falharNoSaveChanges);
         var factory = new FabricaComInterceptador(_database.Options, interceptador);
-        return new PedidoService(factory, new PedidoValidator());
+        return new PedidoService(factory, new PedidoValidator(), new TestAppClock());
     }
 
     private async Task<(ServiceResult<PedidoModel> Resultado, int ClienteId)> TentarCriarComFalhaAsync(

@@ -72,6 +72,7 @@ builder.Services.AddScoped<IAppNotificationService, AppNotificationService>();
 builder.Services.AddScoped<IConfirmService, ConfirmService>();
 builder.Services.AddScoped<IApiClient, ApiClient>();
 builder.Services.AddScoped<IViaCepService, ViaCepService>();
+builder.Services.AddSingleton<IAppClock, AppClock>();
 
 builder.Services.AddSingleton<JobSchedulerSerialization>();
 builder.Services.AddScoped<JobAgendadoService>();

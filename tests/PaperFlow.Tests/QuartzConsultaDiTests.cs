@@ -74,8 +74,8 @@ public class QuartzConsultaDiTests
     [Fact]
     public void Registros_DeConsultas_DevemPreservarLifetimesEIdentidade()
     {
-        var jobAgendado = new JobAgendadoService(null!, null!, null!, null!, null!, null!);
-        var jobExecucao = new JobExecucaoService(null!);
+        var jobAgendado = new JobAgendadoService(null!, null!, null!, null!, null!, null!, null!);
+        var jobExecucao = new JobExecucaoService(null!, null!);
         var workflow = new MovimentoPedidosWorkflowService(null!, null!, null!, null!, null!);
         var scheduler = new QuartzJobSchedulerService(null!, null!, null!, null!);
 

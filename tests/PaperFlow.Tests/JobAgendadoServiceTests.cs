@@ -18,6 +18,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     private SchedulerConsultaFalso _consulta = null!;
     private JobSchedulerSerialization _serializacao = null!;
     private TestLogger<JobAgendadoService> _logger = null!;
+    private readonly TestAppClock _clock = new();
     private JobAgendadoService _service = null!;
 
     public Task InitializeAsync()
@@ -48,7 +49,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     };
 
     private JobAgendadoService CriarServico(IDbContextFactory<PaperFlowContext> factory) =>
-        new(factory, new JobAgendadoValidator(), _scheduler, _consulta, _serializacao, _logger);
+        new(factory, new JobAgendadoValidator(), _scheduler, _consulta, _serializacao, _clock, _logger);
 
     private async Task<List<JobAgendadoModel>> ListarJobsAsync()
     {
@@ -454,6 +455,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             _scheduler,
             _consulta,
             _serializacao,
+            _clock,
             new TestLogger<JobAgendadoService>());
 
         var resultado = await servico.ExcluirAsync(job.IdJobAgendado);
@@ -476,6 +478,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             _scheduler,
             _consulta,
             _serializacao,
+            _clock,
             new TestLogger<JobAgendadoService>());
         _scheduler.FalharRemocao = true;
 
@@ -500,6 +503,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             _scheduler,
             _consulta,
             _serializacao,
+            _clock,
             new TestLogger<JobAgendadoService>());
 
         var resultado = await servico.ExcluirAsync(job.IdJobAgendado);

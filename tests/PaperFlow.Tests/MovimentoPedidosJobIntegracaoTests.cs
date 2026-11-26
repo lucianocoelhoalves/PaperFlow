@@ -10,13 +10,14 @@ namespace PaperFlow.Tests;
 public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
 {
     private SqliteTestDatabase _database = null!;
+    private readonly TestAppClock _clock = new();
     private JobExecucaoService _execucoes = null!;
     private int _idJob;
 
     public async Task InitializeAsync()
     {
         _database = new SqliteTestDatabase();
-        _execucoes = new JobExecucaoService(_database.Factory);
+        _execucoes = new JobExecucaoService(_database.Factory, _clock);
         await _database.SeedAsync(new JobAgendadoModel
         {
             Nome = "Job de integração",

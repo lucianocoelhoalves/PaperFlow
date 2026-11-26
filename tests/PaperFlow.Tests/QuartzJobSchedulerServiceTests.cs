@@ -1530,6 +1530,7 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
             scheduler,
             consulta,
             _serializacao,
+            new TestAppClock(),
             new TestLogger<JobAgendadoService>());
 
     private static async Task AssertReparoAguardaOperacaoAsync(

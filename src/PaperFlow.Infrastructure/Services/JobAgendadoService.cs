@@ -18,6 +18,7 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
     private readonly IJobSchedulerService _scheduler;
     private readonly IJobSchedulerConsulta _consulta;
     private readonly JobSchedulerSerialization _serializacao;
+    private readonly IAppClock _clock;
     private readonly ILogger<JobAgendadoService> _logger;
 
     public JobAgendadoService(
@@ -26,6 +27,7 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
         IJobSchedulerService scheduler,
         IJobSchedulerConsulta consulta,
         JobSchedulerSerialization serializacao,
+        IAppClock clock,
         ILogger<JobAgendadoService> logger)
     {
         _factory = factory;
@@ -33,6 +35,7 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
         _scheduler = scheduler;
         _consulta = consulta;
         _serializacao = serializacao;
+        _clock = clock;
         _logger = logger;
     }
 
@@ -126,7 +129,7 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
             return ServiceResult<JobAgendadoModel>.Fail("Revise os campos destacados.", erros.ToDictionary());
         }
 
-        var agora = PaperFlowTime.Now;
+        var agora = _clock.Now;
         JobAgendadoModel entidade;
 
         if (inclusao)
@@ -235,7 +238,7 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
         }
 
         job.Ativo = ativo;
-        job.DataAtualizacao = PaperFlowTime.Now;
+        job.DataAtualizacao = _clock.Now;
 
         try
         {
@@ -257,7 +260,7 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
     public async Task<JobPainelModel> ObterPainelAsync()
     {
         await using var context = await _factory.CreateDbContextAsync();
-        var hoje = PaperFlowTime.Now.Date;
+        var hoje = _clock.Now.Date;
         var limite = hoje.AddDays(-7);
         var ids = await context.JobsAgendados.Select(job => job.IdJobAgendado).ToListAsync();
         var agendamentos = await _consulta.ObterAgendamentosAsync(ids);

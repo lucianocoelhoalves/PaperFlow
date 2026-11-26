@@ -64,8 +64,13 @@ public sealed class JobExecucaoService : IJobExecucaoService, IJobExecucaoConsul
     };
 
     private readonly IDbContextFactory<PaperFlowContext> _factory;
+    private readonly IAppClock _clock;
 
-    public JobExecucaoService(IDbContextFactory<PaperFlowContext> factory) => _factory = factory;
+    public JobExecucaoService(IDbContextFactory<PaperFlowContext> factory, IAppClock clock)
+    {
+        _factory = factory;
+        _clock = clock;
+    }
 
     public async Task<ServiceResult<JobExecucaoModel>> IniciarAsync(
         int idJobAgendado,
@@ -102,7 +107,7 @@ public sealed class JobExecucaoService : IJobExecucaoService, IJobExecucaoConsul
             IdJobAgendado = idJobAgendado,
             DataReferencia = referencia,
             Origem = origem,
-            IniciadoEm = PaperFlowTime.Now,
+            IniciadoEm = _clock.Now,
             Status = JobExecucaoStatus.Executando,
             JobTrigger = Limit(jobTrigger, 128),
             Resultado = Limit(ResultadoIniciado.MensagemSegura, 1000)
@@ -126,7 +131,7 @@ public sealed class JobExecucaoService : IJobExecucaoService, IJobExecucaoConsul
     public async Task<ServiceResult> ConcluirAsync(int idJobExecucao, JobExecucaoConclusao conclusao)
     {
         await using var context = await _factory.CreateDbContextAsync();
-        var agora = PaperFlowTime.Now;
+        var agora = _clock.Now;
         var duracao = await ObterDuracaoSegundosAsync(context, idJobExecucao, agora);
         var resultado = Limit(conclusao.Resultado, 1000) ?? ResultadoConclusao.MensagemSegura;
 
@@ -159,7 +164,7 @@ public sealed class JobExecucaoService : IJobExecucaoService, IJobExecucaoConsul
     public async Task<ServiceResult> FalharAsync(int idJobExecucao, JobExecucaoResultado resultado)
     {
         await using var context = await _factory.CreateDbContextAsync();
-        var agora = PaperFlowTime.Now;
+        var agora = _clock.Now;
         var duracao = await ObterDuracaoSegundosAsync(context, idJobExecucao, agora);
         var mensagem = Limit(resultado.MensagemSegura, 1000);
 
@@ -188,7 +193,7 @@ public sealed class JobExecucaoService : IJobExecucaoService, IJobExecucaoConsul
     public async Task<ServiceResult> CancelarAsync(int idJobExecucao)
     {
         await using var context = await _factory.CreateDbContextAsync();
-        var agora = PaperFlowTime.Now;
+        var agora = _clock.Now;
         var duracao = await ObterDuracaoSegundosAsync(context, idJobExecucao, agora);
 
         try
@@ -232,7 +237,7 @@ public sealed class JobExecucaoService : IJobExecucaoService, IJobExecucaoConsul
         string erro)
     {
         await using var context = await _factory.CreateDbContextAsync();
-        var agora = PaperFlowTime.Now;
+        var agora = _clock.Now;
         var duracao = await ObterDuracaoSegundosAsync(context, idJobExecucao, agora);
         var enviado = status == JobEmailStatus.Enviado;
         var resultadoEmail = enviado ? ResultadoEmailSucesso : ResultadoEmailFalha;
@@ -314,7 +319,7 @@ public sealed class JobExecucaoService : IJobExecucaoService, IJobExecucaoConsul
     public async Task RecuperarExecucoesInterrompidasAsync()
     {
         await using var context = await _factory.CreateDbContextAsync();
-        var agora = PaperFlowTime.Now;
+        var agora = _clock.Now;
         var limite = agora.AddHours(-1);
         var interrompidas = await context.JobExecucoes
             .AsNoTracking()

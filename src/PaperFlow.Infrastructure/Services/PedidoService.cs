@@ -12,11 +12,13 @@ public sealed class PedidoService : IPedidoService
 
     private readonly IDbContextFactory<PaperFlowContext> _factory;
     private readonly PedidoValidator _validator;
+    private readonly IAppClock _clock;
 
-    public PedidoService(IDbContextFactory<PaperFlowContext> factory, PedidoValidator validator)
+    public PedidoService(IDbContextFactory<PaperFlowContext> factory, PedidoValidator validator, IAppClock clock)
     {
         _factory = factory;
         _validator = validator;
+        _clock = clock;
     }
 
     public async Task<IReadOnlyList<PedidoModel>> ListarAsync()
@@ -135,7 +137,7 @@ public sealed class PedidoService : IPedidoService
         {
             IdCliente = clienteId,
             ValorTotal = itens.Sum(item => item.Quantidade * item.ValorUnitario),
-            DataCriacao = PaperFlowTime.Now,
+            DataCriacao = _clock.Now,
             DataPedido = null,
             DataPrevisaoEntrega = PaperFlowTime.Normalize(dataPrevisaoEntrega.Value),
             DataEntrega = null
@@ -269,7 +271,7 @@ public sealed class PedidoService : IPedidoService
 
         try
         {
-            pedido.DataPedido = PaperFlowTime.Now;
+            pedido.DataPedido = _clock.Now;
 
             await context.SaveChangesAsync();
             await transacao.CommitAsync();
@@ -342,7 +344,7 @@ public sealed class PedidoService : IPedidoService
                 .ExecuteUpdateAsync(setters => setters
                     .SetProperty(pedido => pedido.DataEntrega, (DateTime?)null)
                     .SetProperty(pedido => pedido.DataPedido, (DateTime?)null)
-                    .SetProperty(pedido => pedido.DataReabertura, (DateTime?)PaperFlowTime.Now)
+                    .SetProperty(pedido => pedido.DataReabertura, (DateTime?)_clock.Now)
                     .SetProperty(pedido => pedido.MotivoReabertura, motivoNormalizado));
 
             if (registros > 0)

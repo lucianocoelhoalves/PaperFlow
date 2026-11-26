@@ -12,10 +12,12 @@ public sealed class DashboardService : IDashboardService
     private static readonly CultureInfo Cultura = CultureInfo.GetCultureInfo("pt-BR");
     private static readonly DashboardPeriodoValidator ValidadorPeriodo = new();
     private readonly IDbContextFactory<PaperFlowContext> _factory;
+    private readonly IAppClock _clock;
 
-    public DashboardService(IDbContextFactory<PaperFlowContext> factory)
+    public DashboardService(IDbContextFactory<PaperFlowContext> factory, IAppClock clock)
     {
         _factory = factory;
+        _clock = clock;
     }
 
     private static DateTime InicioSemana(DateTime data)
@@ -29,12 +31,12 @@ public sealed class DashboardService : IDashboardService
         DateTime? dataInicial = null,
         DateTime? dataFinal = null) => CriarIntervalo(periodo, dataInicial, dataFinal);
 
-    private static DashboardIntervalo CriarIntervalo(
+    private DashboardIntervalo CriarIntervalo(
         DashboardPeriodo periodo,
         DateTime? dataInicial,
         DateTime? dataFinal)
     {
-        var hoje = PaperFlowTime.Now.Date;
+        var hoje = _clock.Now.Date;
         var primeiroDiaMes = new DateTime(hoje.Year, hoje.Month, 1);
         var inicioSemana = InicioSemana(hoje);
         var fimMes = primeiroDiaMes.AddMonths(1);
@@ -181,7 +183,7 @@ public sealed class DashboardService : IDashboardService
         var intervalo = ObterIntervalo(periodo, dataInicial, dataFinal);
         var inicio = PaperFlowTime.Normalize(intervalo.Inicio);
         var fim = PaperFlowTime.Normalize(intervalo.FimExclusivo);
-        var hoje = PaperFlowTime.Now.Date;
+        var hoje = _clock.Now.Date;
 
         var filtroEmAndamento = CriarFiltro(DashboardPainel.EmAndamento, periodo, inicio, fim, hoje);
         var filtroFinalizados = CriarFiltro(DashboardPainel.Finalizados, periodo, inicio, fim, hoje);
