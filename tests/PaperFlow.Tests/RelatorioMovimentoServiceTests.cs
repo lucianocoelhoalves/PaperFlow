@@ -133,6 +133,18 @@ public class RelatorioMovimentoServiceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GerarAsync_ComPeriodoDeIntervalo_DeveRenderizarJanelaIntradiariaReal()
+    {
+        var relatorio = await _service.GerarAsync(Referencia, TimeSpan.FromMinutes(30));
+        var html = new RelatorioMovimentoHtmlRenderer().Renderizar(relatorio);
+
+        Assert.Equal(1, relatorio.ResumoGeral.Pedidos);
+        Assert.Contains("Papel B", html);
+        Assert.Contains("#5", html);
+        Assert.Contains("(período de 23/11/2026 a 23/11/2026)", html);
+    }
+
+    [Fact]
     public async Task GerarAsync_SemMovimentacao_DeveRetornarResumoZerado()
     {
         var relatorio = await _service.GerarAsync(new DateTime(2026, 11, 25));

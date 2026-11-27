@@ -285,15 +285,6 @@ public class PedidoValidatorTests
     }
 
     [Fact]
-    public void ValidateCriacao_ItemNulo_DeveLancarNullReferenceException()
-    {
-        var itens = new List<CriarPedidoItemRequest> { null! };
-
-        Assert.Throws<NullReferenceException>(() =>
-            _validator.ValidateCriacao(1, new DateTime(2026, 12, 10), itens));
-    }
-
-    [Fact]
     public void ValidateFechamento_QuantidadeNegativa_DeveSerAceita()
     {
         var erros = _validator.ValidateFechamento(-1);

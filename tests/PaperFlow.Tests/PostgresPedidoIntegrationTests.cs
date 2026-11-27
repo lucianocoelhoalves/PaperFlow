@@ -183,6 +183,146 @@ public class PostgresPedidoIntegrationTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task FecharAsync_ConcorrenciaReal_DevePermitirUmaUnicaTransicao()
+    {
+        var clienteId = await SeedClienteAsync();
+        var produtoId = await SeedProdutoAsync();
+        var pedidoId = await SeedPedidoAsync(clienteId, dataCriacao: new DateTime(2026, 1, 1));
+        await _database.SeedAsync(new ItemPedidoModel
+        {
+            IdPedido = pedidoId,
+            IdProduto = produtoId,
+            Quantidade = 1,
+            ValorUnitario = 10
+        });
+        using var barreira = new BarreiraConcorrenciaPedido(
+            TempoLimite,
+            BarreiraConcorrenciaPedido.EhAtualizacaoDataPedido,
+            BarreiraConcorrenciaPedido.EhSelecaoPedido);
+        var servico = new PedidoService(
+            new FabricaComInterceptador(_database.Options, barreira),
+            new PedidoValidator(),
+            new TestAppClock());
+
+        var tentativas = new[]
+        {
+            Task.Run(() => servico.FecharAsync(pedidoId)),
+            Task.Run(() => servico.FecharAsync(pedidoId))
+        };
+
+        try
+        {
+            await AguardarAsync(barreira.PrimeiraEscritaAlcancada, "primeira atualização de fechamento");
+            await AguardarAsync(barreira.SegundaLeituraAlcancada, "segunda leitura de fechamento");
+        }
+        finally
+        {
+            barreira.LiberarPrimeiraEscrita();
+        }
+
+        var resultados = await AguardarAsync(
+            Task.WhenAll(tentativas),
+            "duas chamadas de FecharAsync concorrentes");
+
+        Assert.Single(resultados, resultado => resultado.Success);
+        Assert.Single(resultados, resultado =>
+            !resultado.Success && resultado.Message == "Este pedido já foi fechado.");
+        var pedido = await ObterPedidoAsync(pedidoId);
+        Assert.NotNull(pedido.DataPedido);
+        await using var context = _database.CreateContext();
+        Assert.Single(await context.ItensPedidos
+            .AsNoTracking()
+            .Where(item => item.IdPedido == pedidoId)
+            .ToListAsync());
+    }
+
+    [Fact]
+    public async Task AtualizarPrevisaoEntregaAsync_ConcorrenciaComFechamento_DeveSerBloqueada()
+    {
+        var clienteId = await SeedClienteAsync();
+        var produtoId = await SeedProdutoAsync();
+        var pedidoId = await SeedPedidoAsync(clienteId, dataCriacao: new DateTime(2026, 1, 1));
+        await _database.SeedAsync(new ItemPedidoModel
+        {
+            IdPedido = pedidoId,
+            IdProduto = produtoId,
+            Quantidade = 1,
+            ValorUnitario = 10
+        });
+        var novaPrevisao = new DateTime(2026, 12, 11, 9, 0, 0, DateTimeKind.Unspecified);
+        using var barreira = new BarreiraConcorrenciaPedido(
+            TempoLimite,
+            BarreiraConcorrenciaPedido.EhAtualizacaoPrevisaoEntrega,
+            BarreiraConcorrenciaPedido.EhSelecaoPedido,
+            leiturasParaSinalizar: 1);
+        var servico = new PedidoService(
+            new FabricaComInterceptador(_database.Options, barreira),
+            new PedidoValidator(),
+            new TestAppClock());
+
+        var previsao = Task.Run(() => servico.AtualizarPrevisaoEntregaAsync(pedidoId, novaPrevisao));
+        await AguardarAsync(barreira.PrimeiraEscritaAlcancada, "atualização de previsão de entrega");
+
+        var fechamento = Task.Run(() => servico.FecharAsync(pedidoId));
+        await AguardarAsync(barreira.SegundaLeituraAlcancada, "leitura do pedido no fechamento");
+        var resultadoFechamento = await AguardarAsync(fechamento, "fechamento concorrente do pedido");
+        barreira.LiberarPrimeiraEscrita();
+
+        var resultadoPrevisao = await AguardarAsync(previsao, "atualização de previsão de entrega concorrente");
+
+        Assert.True(resultadoFechamento.Success);
+        Assert.False(resultadoPrevisao.Success);
+        Assert.Equal(
+            "A data de previsão de entrega só pode ser alterada em pedidos em aberto.",
+            resultadoPrevisao.Message);
+        var pedido = await ObterPedidoAsync(pedidoId);
+        Assert.NotNull(pedido.DataPedido);
+        Assert.Equal(Previsao(), pedido.DataPrevisaoEntrega);
+    }
+
+    [Fact]
+    public async Task ExcluirAsync_ConcorrenciaComFechamento_DeveSerBloqueada()
+    {
+        var clienteId = await SeedClienteAsync();
+        var produtoId = await SeedProdutoAsync();
+        var pedidoId = await SeedPedidoAsync(clienteId, dataCriacao: new DateTime(2026, 1, 1));
+        await _database.SeedAsync(new ItemPedidoModel
+        {
+            IdPedido = pedidoId,
+            IdProduto = produtoId,
+            Quantidade = 1,
+            ValorUnitario = 10
+        });
+        using var barreira = new BarreiraConcorrenciaPedido(
+            TempoLimite,
+            BarreiraConcorrenciaPedido.EhExclusaoPedido,
+            BarreiraConcorrenciaPedido.EhSelecaoPedido,
+            leiturasParaSinalizar: 1);
+        var servico = new PedidoService(
+            new FabricaComInterceptador(_database.Options, barreira),
+            new PedidoValidator(),
+            new TestAppClock());
+
+        var exclusao = Task.Run(() => servico.ExcluirAsync(pedidoId));
+        await AguardarAsync(barreira.PrimeiraEscritaAlcancada, "exclusão do pedido");
+
+        var fechamento = Task.Run(() => servico.FecharAsync(pedidoId));
+        await AguardarAsync(barreira.SegundaLeituraAlcancada, "leitura do pedido no fechamento");
+        var resultadoFechamento = await AguardarAsync(fechamento, "fechamento concorrente do pedido");
+        barreira.LiberarPrimeiraEscrita();
+
+        var resultadoExclusao = await AguardarAsync(exclusao, "exclusão concorrente do pedido");
+
+        Assert.True(resultadoFechamento.Success);
+        Assert.False(resultadoExclusao.Success);
+        Assert.Equal("Não foi possível excluir o pedido.", resultadoExclusao.Message);
+        await using var context = _database.CreateContext();
+        var pedido = await context.Pedidos.AsNoTracking().FirstOrDefaultAsync(item => item.IdPedido == pedidoId);
+        Assert.NotNull(pedido);
+        Assert.NotNull(pedido.DataPedido);
+    }
+
+    [Fact]
     public async Task ReabrirAsync_ConflitoRealDoIndice_DeveRetornarMensagemDeNegocio()
     {
         var clienteId = await SeedClienteAsync();

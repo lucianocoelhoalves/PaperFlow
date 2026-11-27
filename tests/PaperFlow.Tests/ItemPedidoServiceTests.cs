@@ -1,4 +1,7 @@
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 using PaperFlow.Models;
 using PaperFlow.Services;
 using PaperFlow.Validators;
@@ -566,5 +569,126 @@ public class ItemPedidoServiceTests : IAsyncLifetime
         Assert.Equal("Não foi possível remover o item.", resultado.Message);
         Assert.Equal(2, (await ObterItensPersistidosAsync(pedidoId)).Count);
         Assert.Equal(999, (await ObterPedidoPersistidoAsync(pedidoId)).ValorTotal);
+    }
+
+    [Fact]
+    public async Task SalvarAsync_OutraExcecaoNpgsql_DevePropagar()
+    {
+        var clienteId = await SeedClienteAsync();
+        var pedidoId = await SeedPedidoAsync(clienteId);
+        var produtoId = await SeedProdutoAsync("Produto", await SeedCategoriaAsync());
+        var servico = CriarServicoComFalha(new NpgsqlException("falha não relacionada"));
+
+        await Assert.ThrowsAsync<NpgsqlException>(() => servico.SalvarAsync(NovoItemRequest(pedidoId, produtoId)));
+    }
+
+    [Fact]
+    public async Task SalvarAsync_NpgsqlEncapsuladaEmDbUpdateException_DevePropagar()
+    {
+        var clienteId = await SeedClienteAsync();
+        var pedidoId = await SeedPedidoAsync(clienteId);
+        var produtoId = await SeedProdutoAsync("Produto", await SeedCategoriaAsync());
+        var servico = CriarServicoComFalha(NpgsqlEncapsulada());
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => servico.SalvarAsync(NovoItemRequest(pedidoId, produtoId)));
+    }
+
+    [Fact]
+    public async Task ExcluirAsync_OutraExcecaoNpgsql_DevePropagar()
+    {
+        var clienteId = await SeedClienteAsync();
+        var pedidoId = await SeedPedidoAsync(clienteId);
+        var idCategoria = await SeedCategoriaAsync();
+        var produtoUm = await SeedProdutoAsync("Um", idCategoria);
+        var produtoDois = await SeedProdutoAsync("Dois", idCategoria);
+        await _database.SeedAsync(
+            NovoItem(pedidoId, produtoUm),
+            NovoItem(pedidoId, produtoDois));
+        var servico = CriarServicoComFalha(new NpgsqlException("falha não relacionada"));
+
+        await Assert.ThrowsAsync<NpgsqlException>(() => servico.ExcluirAsync(pedidoId, produtoUm));
+    }
+
+    [Fact]
+    public async Task ExcluirAsync_NpgsqlEncapsuladaEmDbUpdateException_DevePropagar()
+    {
+        var clienteId = await SeedClienteAsync();
+        var pedidoId = await SeedPedidoAsync(clienteId);
+        var idCategoria = await SeedCategoriaAsync();
+        var produtoUm = await SeedProdutoAsync("Um", idCategoria);
+        var produtoDois = await SeedProdutoAsync("Dois", idCategoria);
+        await _database.SeedAsync(
+            NovoItem(pedidoId, produtoUm),
+            NovoItem(pedidoId, produtoDois));
+        var servico = CriarServicoComFalha(NpgsqlEncapsulada());
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => servico.ExcluirAsync(pedidoId, produtoUm));
+    }
+
+    [Fact]
+    public async Task SalvarAsync_OperationCanceledException_DevePropagar()
+    {
+        var clienteId = await SeedClienteAsync();
+        var pedidoId = await SeedPedidoAsync(clienteId);
+        var produtoId = await SeedProdutoAsync("Produto", await SeedCategoriaAsync());
+        var servico = CriarServicoComFalha(new OperationCanceledException("cancelamento solicitado"));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => servico.SalvarAsync(NovoItemRequest(pedidoId, produtoId)));
+    }
+
+    [Fact]
+    public async Task ExcluirAsync_TaskCanceledException_DevePropagar()
+    {
+        var clienteId = await SeedClienteAsync();
+        var pedidoId = await SeedPedidoAsync(clienteId);
+        var idCategoria = await SeedCategoriaAsync();
+        var produtoUm = await SeedProdutoAsync("Um", idCategoria);
+        var produtoDois = await SeedProdutoAsync("Dois", idCategoria);
+        await _database.SeedAsync(
+            NovoItem(pedidoId, produtoUm),
+            NovoItem(pedidoId, produtoDois));
+        var servico = CriarServicoComFalha(new TaskCanceledException());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => servico.ExcluirAsync(pedidoId, produtoUm));
+    }
+
+    private static DbUpdateException NpgsqlEncapsulada() =>
+        new("falha de persistência", new NpgsqlException("falha não relacionada"));
+
+    private ItemPedidoService CriarServicoComFalha(Exception excecao)
+    {
+        var fabrica = new FabricaComInterceptadorItem(_database.Options, new InterceptadorFalhaItem(excecao));
+        return new ItemPedidoService(fabrica, new ItemPedidoValidator());
+    }
+
+    private sealed class FabricaComInterceptadorItem : IDbContextFactory<PaperFlowContext>
+    {
+        private readonly DbContextOptions<PaperFlowContext> _options;
+
+        public FabricaComInterceptadorItem(DbContextOptions<PaperFlowContext> options, IInterceptor interceptor)
+        {
+            _options = new DbContextOptionsBuilder<PaperFlowContext>(options)
+                .ConfigureWarnings(warnings => warnings.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+                .AddInterceptors(interceptor)
+                .Options;
+        }
+
+        public PaperFlowContext CreateDbContext() => new(_options);
+
+        public Task<PaperFlowContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(CreateDbContext());
+    }
+
+    private sealed class InterceptadorFalhaItem : ISaveChangesInterceptor, IQueryExpressionInterceptor
+    {
+        private readonly Exception _excecao;
+
+        public InterceptadorFalhaItem(Exception excecao) => _excecao = excecao;
+
+        public Expression QueryCompilationStarting(
+            Expression queryExpression,
+            QueryExpressionEventData eventData) => throw _excecao;
     }
 }

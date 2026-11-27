@@ -1,3 +1,4 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using PaperFlow.Models;
@@ -127,7 +128,7 @@ public sealed class PedidoService : IPedidoService
             {
                 return ServiceResult<PedidoModel>.Fail(MensagemConflitoPedidoAberto);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex) when (!EhFalhaNpgsql(ex))
             {
                 return ServiceResult<PedidoModel>.Fail("Não foi possível atualizar o pedido em aberto.");
             }
@@ -164,7 +165,7 @@ public sealed class PedidoService : IPedidoService
         {
             return ServiceResult<PedidoModel>.Fail(MensagemConflitoPedidoAberto);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!EhFalhaNpgsql(ex))
         {
             return ServiceResult<PedidoModel>.Fail("Não foi possível criar o pedido.");
         }
@@ -178,27 +179,37 @@ public sealed class PedidoService : IPedidoService
             return ServiceResult.Fail("Revise os campos destacados.", erros.ToDictionary());
         }
 
+        var dataPrevisao = PaperFlowTime.Normalize(dataPrevisaoEntrega.Value);
+
         await using var context = await _factory.CreateDbContextAsync();
-        var pedido = await context.Pedidos.FirstOrDefaultAsync(item => item.IdPedido == id);
-
-        if (pedido == null)
-        {
-            return ServiceResult.Fail("Pedido não encontrado.");
-        }
-
-        if (pedido.DataPedido.HasValue)
-        {
-            return ServiceResult.Fail("A data de previsão de entrega só pode ser alterada em pedidos em aberto.");
-        }
-
-        pedido.DataPrevisaoEntrega = PaperFlowTime.Normalize(dataPrevisaoEntrega.Value);
 
         try
         {
-            await context.SaveChangesAsync();
-            return ServiceResult.Ok("Previsão de entrega atualizada com sucesso.");
+            var registros = await context.Pedidos
+                .Where(pedido => pedido.IdPedido == id && !pedido.DataPedido.HasValue)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(pedido => pedido.DataPrevisaoEntrega, dataPrevisao));
+
+            if (registros > 0)
+            {
+                return ServiceResult.Ok("Previsão de entrega atualizada com sucesso.");
+            }
+
+            var pedido = await context.Pedidos
+                .AsNoTracking()
+                .FirstOrDefaultAsync(item => item.IdPedido == id);
+
+            if (pedido == null)
+            {
+                return ServiceResult.Fail("Pedido não encontrado.");
+            }
+
+            return ServiceResult.Fail("A data de previsão de entrega só pode ser alterada em pedidos em aberto.");
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!EhFalhaNpgsql(ex))
+        {
+            return ServiceResult.Fail("Não foi possível atualizar a previsão de entrega.");
+        }
+        catch (DbException ex) when (!EhFalhaNpgsql(ex))
         {
             return ServiceResult.Fail("Não foi possível atualizar a previsão de entrega.");
         }
@@ -207,26 +218,35 @@ public sealed class PedidoService : IPedidoService
     public async Task<ServiceResult> ExcluirAsync(int id)
     {
         await using var context = await _factory.CreateDbContextAsync();
-        var pedido = await context.Pedidos.FirstOrDefaultAsync(item => item.IdPedido == id);
-
-        if (pedido == null)
-        {
-            return ServiceResult.Fail("Pedido não encontrado.");
-        }
-
-        var erros = _validator.ValidateExclusao(!pedido.DataPedido.HasValue);
-        if (erros.HasErrors)
-        {
-            return ServiceResult.Fail("Não foi possível excluir o pedido.", erros.ToDictionary());
-        }
 
         try
         {
-            context.Pedidos.Remove(pedido);
-            await context.SaveChangesAsync();
-            return ServiceResult.Ok("Pedido excluído com sucesso.");
+            var registros = await context.Pedidos
+                .Where(pedido => pedido.IdPedido == id && !pedido.DataPedido.HasValue)
+                .ExecuteDeleteAsync();
+
+            if (registros > 0)
+            {
+                return ServiceResult.Ok("Pedido excluído com sucesso.");
+            }
+
+            var pedido = await context.Pedidos
+                .AsNoTracking()
+                .FirstOrDefaultAsync(item => item.IdPedido == id);
+
+            if (pedido == null)
+            {
+                return ServiceResult.Fail("Pedido não encontrado.");
+            }
+
+            var erros = _validator.ValidateExclusao(false);
+            return ServiceResult.Fail("Não foi possível excluir o pedido.", erros.ToDictionary());
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!EhFalhaNpgsql(ex))
+        {
+            return ServiceResult.Fail("Não foi possível excluir o pedido.");
+        }
+        catch (DbException ex) when (!EhFalhaNpgsql(ex))
         {
             return ServiceResult.Fail("Não foi possível excluir o pedido.");
         }
@@ -271,13 +291,24 @@ public sealed class PedidoService : IPedidoService
 
         try
         {
-            pedido.DataPedido = _clock.Now;
+            var dataPedido = _clock.Now;
+            var registros = await context.Pedidos
+                .Where(item => item.IdPedido == id && !item.DataPedido.HasValue)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.DataPedido, dataPedido));
 
-            await context.SaveChangesAsync();
+            if (registros == 0)
+            {
+                return ServiceResult.Fail("Este pedido já foi fechado.");
+            }
+
             await transacao.CommitAsync();
             return ServiceResult.Ok("Pedido fechado com sucesso.");
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!EhFalhaNpgsql(ex))
+        {
+            return ServiceResult.Fail("Não foi possível fechar o pedido.");
+        }
+        catch (DbException ex) when (!EhFalhaNpgsql(ex))
         {
             return ServiceResult.Fail("Não foi possível fechar o pedido.");
         }
@@ -319,7 +350,11 @@ public sealed class PedidoService : IPedidoService
                 ? ServiceResult.Fail("Feche o pedido antes de registrar a entrega.")
                 : ServiceResult.Fail("Este pedido já foi entregue.");
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!EhFalhaNpgsql(ex))
+        {
+            return ServiceResult.Fail("Não foi possível registrar a entrega.");
+        }
+        catch (DbException ex) when (!EhFalhaNpgsql(ex))
         {
             return ServiceResult.Fail("Não foi possível registrar a entrega.");
         }
@@ -371,7 +406,11 @@ public sealed class PedidoService : IPedidoService
         {
             return ServiceResult.Fail(MensagemConflitoPedidoAberto);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!EhFalhaNpgsql(ex))
+        {
+            return ServiceResult.Fail("Não foi possível reabrir o pedido.");
+        }
+        catch (DbException ex) when (!EhFalhaNpgsql(ex))
         {
             return ServiceResult.Fail("Não foi possível reabrir o pedido.");
         }
@@ -396,6 +435,42 @@ public sealed class PedidoService : IPedidoService
             }
 
             if (atual is PostgresException postgres && EhConflitoPedidoAberto(postgres))
+            {
+                return true;
+            }
+
+            if (atual.InnerException != null)
+            {
+                pendentes.Push(atual.InnerException);
+            }
+
+            if (atual is AggregateException aggregate)
+            {
+                foreach (var interna in aggregate.InnerExceptions)
+                {
+                    pendentes.Push(interna);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool EhFalhaNpgsql(Exception exception)
+    {
+        var pendentes = new Stack<Exception>();
+        var visitados = new HashSet<Exception>();
+        pendentes.Push(exception);
+
+        while (pendentes.Count > 0)
+        {
+            var atual = pendentes.Pop();
+            if (!visitados.Add(atual))
+            {
+                continue;
+            }
+
+            if (atual is NpgsqlException)
             {
                 return true;
             }

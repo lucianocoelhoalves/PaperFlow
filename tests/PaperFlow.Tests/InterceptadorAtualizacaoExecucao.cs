@@ -72,16 +72,16 @@ internal sealed class InterceptadorFalhaCommit : DbTransactionInterceptor
 internal sealed class FabricaComInterceptador : IDbContextFactory<PaperFlowContext>
 {
     private readonly DbContextOptions<PaperFlowContext> _options;
-    private readonly IInterceptor[] _interceptadores;
 
     public FabricaComInterceptador(DbContextOptions<PaperFlowContext> options, params IInterceptor[] interceptadores)
     {
-        _options = options;
-        _interceptadores = interceptadores;
+        _options = new DbContextOptionsBuilder<PaperFlowContext>(options)
+            .ConfigureWarnings(warnings => warnings.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+            .AddInterceptors(interceptadores)
+            .Options;
     }
 
-    public PaperFlowContext CreateDbContext() =>
-        new(new DbContextOptionsBuilder<PaperFlowContext>(_options).AddInterceptors(_interceptadores).Options);
+    public PaperFlowContext CreateDbContext() => new(_options);
 
     public Task<PaperFlowContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(CreateDbContext());

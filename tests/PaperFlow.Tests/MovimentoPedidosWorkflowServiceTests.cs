@@ -263,7 +263,9 @@ public class MovimentoPedidosWorkflowServiceTests
         Assert.Empty(execucoes.Falhas);
         var registro = Assert.Single(execucoes.Emails);
         Assert.Equal(JobEmailStatus.Falhou, registro.Status);
-        Assert.Contains("MailKit", registro.Erro);
+        Assert.Equal(MensagemEmail, registro.Erro);
+        Assert.DoesNotContain("MailKit", registro.Erro);
+        Assert.DoesNotContain("segredo de autenticação", registro.Erro);
         Assert.Empty(execucoes.Conclusoes);
     }
 
@@ -284,7 +286,8 @@ public class MovimentoPedidosWorkflowServiceTests
         Assert.Empty(execucoes.Conclusoes);
         var registro = Assert.Single(execucoes.Emails);
         Assert.Equal(JobEmailStatus.Falhou, registro.Status);
-        Assert.Contains("segredo SMTP", registro.Erro);
+        Assert.Equal(MensagemEmail, registro.Erro);
+        Assert.DoesNotContain("segredo SMTP", registro.Erro);
     }
 
     [Fact]
@@ -537,7 +540,8 @@ public class MovimentoPedidosWorkflowServiceTests
             JobEmailStatus status,
             string erro)
         {
-            Emails.Add((destinatario, assunto, status, erro));
+            var erroPersistido = status == JobEmailStatus.Enviado ? null : MensagemEmail;
+            Emails.Add((destinatario, assunto, status, erroPersistido ?? string.Empty));
             return Task.FromResult(RegistrarEmailResultado);
         }
     }

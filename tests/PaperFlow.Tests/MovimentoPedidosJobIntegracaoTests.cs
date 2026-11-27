@@ -128,6 +128,18 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
             TimeoutSegundos = 30
         }));
 
+    private static SmtpEmailService CriarSmtpComFalha(int porta) =>
+        new(Options.Create(new EmailOptions
+        {
+            Host = "127.0.0.1",
+            Port = porta,
+            UseSsl = false,
+            UseStartTls = false,
+            Remetente = "remetente@exemplo.local",
+            NomeRemetente = "PaperFlow",
+            TimeoutSegundos = 5
+        }));
+
     private JobExecucaoService CriarServicoComFalhaNoCancelamento(Exception falha) =>
         new(
             new FabricaComInterceptador(
@@ -245,6 +257,35 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
         Assert.Null(execucao.ErroDetalhes);
         Assert.Empty(execucao.Emails);
         Assert.Empty(email.Envios);
+    }
+
+    [Fact]
+    public async Task Execute_FalhaSmtpReal_DevePersistirErroSeguroESemSucesso()
+    {
+        await using var servidor = new ServidorSmtpComFalha();
+        var segredo = ServidorSmtpComFalha.Segredo;
+        var (job, _) = CriarJobCom(_execucoes, CriarSmtpComFalha(servidor.Porta));
+        var contexto = new ContextoJobFalso(_idJob);
+
+        var lancada = await Assert.ThrowsAsync<JobExecutionException>(
+            () => AguardarAsync(job.Execute(contexto, CancellationToken.None).AsTask(), "execução com falha SMTP"));
+
+        Assert.Equal("Não foi possível enviar o e-mail.", lancada.Message);
+        Assert.Null(lancada.InnerException);
+        Assert.DoesNotContain(segredo, lancada.Message);
+
+        var execucao = Assert.Single(await AguardarAsync(ListarAsync(), "listagem de execuções"));
+        Assert.Equal(JobExecucaoStatus.Falhou, execucao.Status);
+        Assert.False(execucao.EnviouEmail);
+        Assert.Equal("Não foi possível enviar o e-mail.", execucao.Resultado);
+        Assert.Null(execucao.ErroDetalhes);
+        Assert.NotNull(execucao.FinalizadoEm);
+        Assert.NotNull(execucao.DuracaoSegundos);
+        var registro = Assert.Single(execucao.Emails);
+        Assert.Equal(JobEmailStatus.Falhou, registro.Status);
+        Assert.Equal("destino@example.com", registro.Destinatario);
+        Assert.Equal("Não foi possível enviar o e-mail.", registro.Erro);
+        Assert.DoesNotContain(segredo, registro.Erro);
     }
 
     [Fact]
@@ -452,6 +493,100 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
 
             Envios.Add(destinatario);
             return Task.FromResult(ServiceResult.Ok("E-mail enviado."));
+        }
+    }
+
+    private sealed class ServidorSmtpComFalha : IAsyncDisposable
+    {
+        public const string Segredo = "segredo-smtp-nao-deve-vazar";
+
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _cancelamento = new();
+        private readonly Task _servidor;
+
+        public ServidorSmtpComFalha()
+        {
+            _listener.Start();
+            Porta = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _servidor = EscutarAsync();
+        }
+
+        public int Porta { get; }
+
+        public async ValueTask DisposeAsync()
+        {
+            await _cancelamento.CancelAsync();
+            _listener.Stop();
+
+            try
+            {
+                await _servidor;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+
+            _cancelamento.Dispose();
+        }
+
+        private async Task EscutarAsync()
+        {
+            try
+            {
+                while (!_cancelamento.IsCancellationRequested)
+                {
+                    using var cliente = await _listener.AcceptTcpClientAsync(_cancelamento.Token);
+                    await AtenderAsync(cliente);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private async Task AtenderAsync(TcpClient cliente)
+        {
+            using (cliente)
+            {
+                await using var fluxo = cliente.GetStream();
+                using var leitor = new StreamReader(fluxo, Encoding.ASCII, false, 1024, leaveOpen: true);
+                using var escritor = new StreamWriter(fluxo, new UTF8Encoding(false), 1024, leaveOpen: true)
+                {
+                    AutoFlush = true,
+                    NewLine = "\r\n"
+                };
+
+                await escritor.WriteLineAsync("220 localhost SMTP local");
+                while (await leitor.ReadLineAsync() is { } linha)
+                {
+                    if (linha.StartsWith("EHLO", StringComparison.OrdinalIgnoreCase) ||
+                        linha.StartsWith("HELO", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await escritor.WriteLineAsync("250-localhost");
+                        await escritor.WriteLineAsync("250 SIZE 10000000");
+                    }
+                    else if (linha.StartsWith("MAIL FROM", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await escritor.WriteLineAsync($"550 5.7.1 falha controlada: {Segredo}");
+                        return;
+                    }
+                    else if (linha.StartsWith("QUIT", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await escritor.WriteLineAsync("221 Bye");
+                        return;
+                    }
+                    else
+                    {
+                        await escritor.WriteLineAsync("250 OK");
+                    }
+                }
+            }
         }
     }
 

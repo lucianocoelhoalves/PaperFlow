@@ -1,4 +1,6 @@
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using PaperFlow.Models;
 using PaperFlow.Validators;
 
@@ -52,7 +54,7 @@ public sealed class ItemPedidoService : IItemPedidoService
         await using var context = await _factory.CreateDbContextAsync();
         await using var transacao = await context.Database.BeginTransactionAsync();
 
-        var pedido = await context.Pedidos.FirstOrDefaultAsync(pedido => pedido.IdPedido == item.IdPedido);
+        var pedido = await ObterPedidoParaAlteracaoAsync(context, item.IdPedido);
         if (pedido == null)
         {
             return ServiceResult.Fail("Pedido não encontrado.");
@@ -91,14 +93,21 @@ public sealed class ItemPedidoService : IItemPedidoService
         try
         {
             await context.SaveChangesAsync();
-            await RecalcularTotalAsync(context, item.IdPedido);
-            await context.SaveChangesAsync();
+            if (!await RecalcularTotalAsync(context, item.IdPedido))
+            {
+                return ServiceResult.Fail("Não é possível alterar itens de um pedido fechado.");
+            }
+
             await transacao.CommitAsync();
             return ServiceResult.Ok(atual == null
                 ? "Item adicionado ao pedido com sucesso."
                 : "Item alterado com sucesso.");
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!EhFalhaNpgsql(ex))
+        {
+            return ServiceResult.Fail("Não foi possível salvar o item.");
+        }
+        catch (DbException ex) when (!EhFalhaNpgsql(ex))
         {
             return ServiceResult.Fail("Não foi possível salvar o item.");
         }
@@ -109,7 +118,7 @@ public sealed class ItemPedidoService : IItemPedidoService
         await using var context = await _factory.CreateDbContextAsync();
         await using var transacao = await context.Database.BeginTransactionAsync();
 
-        var pedido = await context.Pedidos.FirstOrDefaultAsync(pedido => pedido.IdPedido == pedidoId);
+        var pedido = await ObterPedidoParaAlteracaoAsync(context, pedidoId);
         if (pedido == null)
         {
             return ServiceResult.Fail("Pedido não encontrado.");
@@ -137,30 +146,82 @@ public sealed class ItemPedidoService : IItemPedidoService
         try
         {
             await context.SaveChangesAsync();
-            await RecalcularTotalAsync(context, pedidoId);
-            await context.SaveChangesAsync();
+            if (!await RecalcularTotalAsync(context, pedidoId))
+            {
+                return ServiceResult.Fail("Não é possível excluir itens de um pedido fechado.");
+            }
+
             await transacao.CommitAsync();
             return ServiceResult.Ok("Item removido do pedido com sucesso.");
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!EhFalhaNpgsql(ex))
+        {
+            return ServiceResult.Fail("Não foi possível remover o item.");
+        }
+        catch (DbException ex) when (!EhFalhaNpgsql(ex))
         {
             return ServiceResult.Fail("Não foi possível remover o item.");
         }
     }
 
-    private static async Task RecalcularTotalAsync(PaperFlowContext context, int pedidoId)
+    private static async Task<PedidoModel> ObterPedidoParaAlteracaoAsync(PaperFlowContext context, int pedidoId)
     {
-        var pedido = await context.Pedidos.FindAsync(pedidoId);
-        if (pedido == null)
+        var consulta = context.Database.IsNpgsql()
+            ? context.Pedidos.FromSqlInterpolated($"SELECT * FROM \"Pedido\" WHERE \"IdPedido\" = {pedidoId} FOR UPDATE")
+            : context.Pedidos.FromSqlInterpolated($"SELECT * FROM \"Pedido\" WHERE \"IdPedido\" = {pedidoId}");
+
+        var pedidos = await consulta.AsNoTracking().ToListAsync();
+        return pedidos.FirstOrDefault();
+    }
+
+    private static async Task<bool> RecalcularTotalAsync(PaperFlowContext context, int pedidoId)
+    {
+        var registros = await context.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            UPDATE "Pedido"
+            SET "ValorTotal" = COALESCE((
+                SELECT SUM("Quantidade" * "ValorUnitario")
+                FROM "ItemPedido"
+                WHERE "IdPedido" = {pedidoId}), 0)
+            WHERE "IdPedido" = {pedidoId} AND "DataPedido" IS NULL
+            """);
+
+        return registros > 0;
+    }
+
+    private static bool EhFalhaNpgsql(Exception exception)
+    {
+        var pendentes = new Stack<Exception>();
+        var visitados = new HashSet<Exception>();
+        pendentes.Push(exception);
+
+        while (pendentes.Count > 0)
         {
-            return;
+            var atual = pendentes.Pop();
+            if (!visitados.Add(atual))
+            {
+                continue;
+            }
+
+            if (atual is NpgsqlException)
+            {
+                return true;
+            }
+
+            if (atual.InnerException != null)
+            {
+                pendentes.Push(atual.InnerException);
+            }
+
+            if (atual is AggregateException aggregate)
+            {
+                foreach (var interna in aggregate.InnerExceptions)
+                {
+                    pendentes.Push(interna);
+                }
+            }
         }
 
-        var itens = await context.ItensPedidos
-            .Where(item => item.IdPedido == pedidoId)
-            .Select(item => new { item.Quantidade, item.ValorUnitario })
-            .ToListAsync();
-
-        pedido.ValorTotal = itens.Sum(item => item.Quantidade * item.ValorUnitario);
+        return false;
     }
 }

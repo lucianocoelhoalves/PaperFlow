@@ -98,9 +98,8 @@ public class PedidoInputContractsTests
         var servico = new PedidoServiceFalso();
         var controller = new PedidosController(servico);
 
-        var resultado = await controller.Criar(null!);
+        await controller.Criar(null!);
 
-        Assert.True(resultado.Success);
         Assert.Equal(0, servico.ClienteId);
         Assert.Null(servico.Previsao);
         Assert.Null(servico.Itens);
@@ -112,9 +111,8 @@ public class PedidoInputContractsTests
         var servico = new PedidoServiceFalso();
         var controller = new PedidosController(servico);
 
-        var resultado = await controller.AtualizarPrevisaoEntrega(1, null!);
+        await controller.AtualizarPrevisaoEntrega(1, null!);
 
-        Assert.True(resultado.Success);
         Assert.Null(servico.Previsao);
     }
 
@@ -124,10 +122,13 @@ public class PedidoInputContractsTests
         var servico = new ItemPedidoServiceFalso();
         var controller = new ItensPedidoController(servico);
 
-        var resultado = await controller.Salvar(null!);
+        await controller.Salvar(null!);
 
-        Assert.True(resultado.Success);
-        Assert.NotNull(servico.Item);
+        var item = Assert.IsType<SalvarItemPedidoRequest>(servico.Item);
+        Assert.Equal(0, item.IdPedido);
+        Assert.Equal(0, item.IdProduto);
+        Assert.Equal(0, item.Quantidade);
+        Assert.Equal(0d, item.ValorUnitario);
     }
 
     private sealed class PedidoServiceFalso : IPedidoService

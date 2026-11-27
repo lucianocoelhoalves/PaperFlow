@@ -69,7 +69,7 @@ public class DashboardPeriodoValidatorTests
     }
 
     [Fact]
-    public void Validate_PersonalizadoComDatasValidas_DeveRetornarSemErros()
+    public void Validate_PersonalizadoComHorasInvertidasNoMesmoDia_DeveRetornarSemErros()
     {
         var erros = _validador.Validate(
             DashboardPeriodo.Personalizado,

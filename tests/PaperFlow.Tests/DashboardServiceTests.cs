@@ -297,8 +297,8 @@ public class DashboardServiceTests : IAsyncLifetime
             dados.EmAndamento.Pedidos + dados.Finalizados.Pedidos + dados.Entregues.Pedidos,
             dados.Consolidado.Pedidos);
 
-        Assert.Equal(_service.ObterIntervalo(DashboardPeriodo.EsteMes).Inicio, dados.Intervalo.Inicio);
-        Assert.Equal(_service.ObterIntervalo(DashboardPeriodo.EsteMes).FimExclusivo, dados.Intervalo.FimExclusivo);
+        Assert.Equal(new DateTime(2026, 11, 1), dados.Intervalo.Inicio);
+        Assert.Equal(new DateTime(2026, 12, 1), dados.Intervalo.FimExclusivo);
     }
 
     [Fact]
