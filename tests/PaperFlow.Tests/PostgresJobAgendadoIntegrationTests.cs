@@ -4,14 +4,13 @@ using PaperFlow.Models;
 using PaperFlow.Services;
 using PaperFlow.Services.Enums;
 using PaperFlow.Validators;
+using static PaperFlow.Tests.AguardarAsyncHelper;
 
 namespace PaperFlow.Tests;
 
 [Trait("Category", "PostgreSQL")]
 public class PostgresJobAgendadoIntegrationTests : IAsyncLifetime
 {
-    private static readonly TimeSpan TempoLimite = TimeSpan.FromSeconds(10);
-
     private PostgresTestDatabase _database = null!;
 
     public async Task InitializeAsync() => _database = await PostgresTestDatabase.CreateAsync();
@@ -86,30 +85,6 @@ public class PostgresJobAgendadoIntegrationTests : IAsyncLifetime
         await using var comando = new NpgsqlCommand(sql, conexao);
         var valor = await AguardarAsync(comando.ExecuteScalarAsync(), "consulta do índice no PostgreSQL");
         return Convert.ToString(valor)!;
-    }
-
-    private static async Task<T> AguardarAsync<T>(Task<T> tarefa, string operacao)
-    {
-        try
-        {
-            return await tarefa.WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
-
-    private static async Task AguardarAsync(Task tarefa, string operacao)
-    {
-        try
-        {
-            await tarefa.WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
     }
 
     private sealed class SchedulerSemOperacoes : IJobSchedulerService, IJobSchedulerOperacoesInternas

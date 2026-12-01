@@ -23,19 +23,18 @@ public class MovimentoPedidosJobTests
     }
 
     [Fact]
-    public void Construtor_DeveDependerApenasDoWorkflowEDoLogger()
+    public async Task Execute_Repetido_DeveDelegarSempreAoWorkflowSemEstadoProprio()
     {
-        var parametros = typeof(MovimentoPedidosJob).GetConstructors().Single().GetParameters();
+        var (job, contexto, workflow, logger) = CriarJob();
 
-        Assert.Equal(2, parametros.Length);
-        Assert.Equal(typeof(IMovimentoPedidosWorkflowService), parametros[0].ParameterType);
-        Assert.Equal(typeof(ILogger<MovimentoPedidosJob>), parametros[1].ParameterType);
-        Assert.DoesNotContain(parametros, parametro => parametro.ParameterType == typeof(IJobAgendadoConsulta));
-        Assert.DoesNotContain(parametros, parametro => parametro.ParameterType == typeof(IJobExecucaoService));
-        Assert.DoesNotContain(parametros, parametro => parametro.ParameterType == typeof(IRelatorioMovimentoService));
-        Assert.DoesNotContain(parametros, parametro => parametro.ParameterType == typeof(IRelatorioMovimentoHtmlRenderer));
-        Assert.DoesNotContain(parametros, parametro => parametro.ParameterType == typeof(IEmailService));
-        Assert.DoesNotContain(parametros, parametro => parametro.ParameterType == typeof(IJobAgendadoService));
+        await job.Execute(contexto, CancellationToken.None);
+        await job.Execute(contexto, CancellationToken.None);
+
+        Assert.Equal(2, workflow.Chamadas);
+        Assert.Equal(123, workflow.Chamada!.IdJobAgendado);
+        Assert.Equal(JobAgendadoOrigem.Manual, workflow.Chamada.Origem);
+        Assert.Equal("fire-teste", workflow.Chamada.JobTrigger);
+        Assert.DoesNotContain(logger.Entries, item => item.Level == LogLevel.Error);
     }
 
     [Fact]
@@ -200,6 +199,8 @@ public class MovimentoPedidosJobTests
 
         public ChamadaWorkflow? Chamada { get; private set; }
 
+        public int Chamadas { get; private set; }
+
         public Task<MovimentoPedidosWorkflowResultado> ExecutarAsync(
             int idJobAgendado,
             DateTime dataReferencia,
@@ -207,6 +208,7 @@ public class MovimentoPedidosJobTests
             string jobTrigger,
             CancellationToken cancellationToken = default)
         {
+            Chamadas++;
             Chamada = new ChamadaWorkflow(idJobAgendado, dataReferencia, origem, jobTrigger, cancellationToken);
             return Falha is not null
                 ? Task.FromException<MovimentoPedidosWorkflowResultado>(Falha)
