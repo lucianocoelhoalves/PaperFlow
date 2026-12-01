@@ -1,10 +1,12 @@
 @page "/jobs-agendados"
+@using PaperFlow.Observability
 @using PaperFlow.Services.Enums
 @implements IDisposable
 @inject IApiClient Api
 @inject IConfirmService Confirmacoes
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
+@inject ILogger<JobsAgendados> Logger
 
 <PageHeader Modulo="Operação" Titulo="Jobs agendados" Subtitulo="Relatórios automáticos de movimentação de pedidos">
     <Acoes>
@@ -131,8 +133,14 @@ else
             Itens = dados?.Jobs ?? new List<JobAgendadoModel>();
             Painel = dados?.Painel ?? new JobPainelModel();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            var campos = ExceptionLogging.ObterCampos(ex);
+            Logger.LogError(
+                "Falha ao carregar os jobs agendados. ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
             Notificacoes.Error("Não foi possível carregar os jobs agendados.");
             Itens = new List<JobAgendadoModel>();
             Painel = new JobPainelModel();
@@ -236,10 +244,17 @@ else
         catch (OperationCanceledException)
         {
         }
-        catch (Exception)
+        catch (Exception ex)
         {
             if (!cancellationToken.IsCancellationRequested)
             {
+                var campos = ExceptionLogging.ObterCampos(ex);
+                Logger.LogError(
+                    "Falha ao acompanhar o estado da execução do job. JobAgendado={IdJobAgendado}; ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                    idJobAgendado,
+                    campos.ExceptionType,
+                    campos.DatabaseExceptionType,
+                    campos.SqlState);
                 await InvokeAsync(() => Notificacoes.Error("Não foi possível acompanhar o estado da execução."));
             }
         }

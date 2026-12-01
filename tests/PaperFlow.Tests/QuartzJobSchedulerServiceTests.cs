@@ -236,9 +236,52 @@ public class QuartzJobSchedulerServiceTests : IAsyncLifetime
 
         var trigger = await _scheduler.GetTrigger(TriggerKeyFor(job.IdJobAgendado));
         var calendario = Assert.IsAssignableFrom<ICalendarIntervalTrigger>(trigger);
+        var inicio = TimeZoneInfo.ConvertTime(calendario.StartTimeUtc, PaperFlowTime.FusoHorario);
         Assert.Equal(1, calendario.RepeatInterval);
         Assert.Equal(IntervalUnit.Day, calendario.RepeatIntervalUnit);
-        Assert.Equal(job.HoraDiaria, calendario.StartTimeUtc.LocalDateTime.TimeOfDay);
+        Assert.Equal(job.HoraDiaria, inicio.TimeOfDay);
+    }
+
+    [Fact]
+    public async Task SincronizarAsync_FrequenciaDiaria_DeveCalcularInicioNoFusoConfigurado()
+    {
+        var agora = PaperFlowTime.Agora;
+        var hora = agora.AddHours(2);
+        var job = await CriarJobAsync(
+            horaDiaria: new TimeSpan(hora.Hour, hora.Minute, 0));
+
+        await _service.SincronizarAsync(job);
+
+        var trigger = await _scheduler.GetTrigger(TriggerKeyFor(job.IdJobAgendado));
+        var calendario = Assert.IsAssignableFrom<ICalendarIntervalTrigger>(trigger);
+        var esperado = new DateTimeOffset(
+            agora.Year, agora.Month, agora.Day, hora.Hour, hora.Minute, 0, agora.Offset);
+        if (esperado <= agora)
+        {
+            esperado = esperado.AddDays(1);
+        }
+
+        Assert.Equal(esperado.UtcDateTime, calendario.StartTimeUtc.UtcDateTime);
+        Assert.Equal(
+            PaperFlowTime.FusoHorario.GetUtcOffset(calendario.StartTimeUtc),
+            calendario.StartTimeUtc.Offset);
+    }
+
+    [Fact]
+    public async Task SincronizarAsync_FrequenciaIntervalo_DeveUsarOffsetDoFusoConfigurado()
+    {
+        var job = await CriarJobAsync(JobAgendadoFrequencia.Intervalo);
+        var antes = PaperFlowTime.Agora.AddMinutes(job.IntervaloMinutos!.Value);
+
+        await _service.SincronizarAsync(job);
+
+        var depois = PaperFlowTime.Agora.AddMinutes(job.IntervaloMinutos.Value);
+        var trigger = await _scheduler.GetTrigger(TriggerKeyFor(job.IdJobAgendado));
+        var simples = Assert.IsAssignableFrom<ISimpleTrigger>(trigger);
+        Assert.InRange(simples.StartTimeUtc.UtcDateTime, antes.UtcDateTime, depois.UtcDateTime);
+        Assert.Equal(
+            PaperFlowTime.FusoHorario.GetUtcOffset(simples.StartTimeUtc),
+            simples.StartTimeUtc.Offset);
     }
 
     [Fact]

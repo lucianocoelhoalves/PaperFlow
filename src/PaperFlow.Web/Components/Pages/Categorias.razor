@@ -1,8 +1,10 @@
 @page "/categorias"
+@using PaperFlow.Observability
 @inject IApiClient Api
 @inject IConfirmService Confirmacoes
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
+@inject ILogger<Categorias> Logger
 
 <PageHeader Modulo="Cadastros" Titulo="Categorias"
             Subtitulo="Organize as famílias de produtos utilizadas nos pedidos">
@@ -72,8 +74,14 @@ else
         {
             Itens = await Api.GetAsync<List<CategoriaModel>>("categorias");
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            var campos = ExceptionLogging.ObterCampos(ex);
+            Logger.LogError(
+                "Falha ao carregar as categorias. ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
             Notificacoes.Error("Não foi possível carregar as categorias.");
             Itens = new List<CategoriaModel>();
         }

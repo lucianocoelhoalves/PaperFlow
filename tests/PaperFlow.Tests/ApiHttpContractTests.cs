@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
@@ -15,6 +16,7 @@ using PaperFlow.Exceptions;
 using PaperFlow.Models;
 using PaperFlow.Services;
 using PaperFlow.Services.Enums;
+using PaperFlow.Validators;
 
 namespace PaperFlow.Tests;
 
@@ -92,6 +94,66 @@ public class ApiHttpContractTests
         using var documento = JsonDocument.Parse(await resposta.Content.ReadAsStringAsync());
         Assert.False(documento.RootElement.GetProperty("success").GetBoolean());
         Assert.Equal("Categoria com produtos vinculados.", documento.RootElement.GetProperty("message").GetString());
+    }
+
+    [Theory]
+    [InlineData("POST", "/api/jobsagendados")]
+    [InlineData("PUT", "/api/jobsagendados/9")]
+    [InlineData("POST", "/api/jobsagendados/9/alternar")]
+    public async Task JobsComBodyNulo_DeveRetornar200ComApiResultDeFalha(string metodo, string caminho)
+    {
+        await using var servidor = await ApiTestServer.CriarAsync();
+        using var cliente = servidor.CriarCliente();
+        using var requisicao = new HttpRequestMessage(new HttpMethod(metodo), caminho)
+        {
+            Content = new StringContent("null", Encoding.UTF8, "application/json")
+        };
+
+        using var resposta = await cliente.SendAsync(requisicao);
+        var corpo = await resposta.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, resposta.StatusCode);
+        Assert.Equal("application/json", resposta.Content.Headers.ContentType?.MediaType);
+        using var documento = JsonDocument.Parse(corpo);
+        Assert.False(documento.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("Requisição inválida.", documento.RootElement.GetProperty("message").GetString());
+        Assert.Empty(documento.RootElement.GetProperty("errors").EnumerateObject());
+        Assert.DoesNotContain("NullReferenceException", corpo);
+        Assert.Equal(0, servidor.Jobs.SalvarChamadas);
+        Assert.Null(servidor.Jobs.UltimoIdAlternado);
+    }
+
+    [Theory]
+    [InlineData("POST", "/api/categorias")]
+    [InlineData("PUT", "/api/categorias/9")]
+    [InlineData("POST", "/api/produtos")]
+    [InlineData("PUT", "/api/produtos/9")]
+    [InlineData("POST", "/api/clientes")]
+    [InlineData("PUT", "/api/clientes/9")]
+    [InlineData("POST", "/api/enderecos/cliente/7")]
+    public async Task CadastrosComBodyNulo_DeveRetornar200ComApiResultDeFalha(string metodo, string caminho)
+    {
+        await using var servidor = await ApiTestServer.CriarAsync();
+        using var cliente = servidor.CriarCliente();
+        using var requisicao = new HttpRequestMessage(new HttpMethod(metodo), caminho)
+        {
+            Content = new StringContent("null", Encoding.UTF8, "application/json")
+        };
+
+        using var resposta = await cliente.SendAsync(requisicao);
+        var corpo = await resposta.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, resposta.StatusCode);
+        Assert.Equal("application/json", resposta.Content.Headers.ContentType?.MediaType);
+        using var documento = JsonDocument.Parse(corpo);
+        Assert.False(documento.RootElement.GetProperty("success").GetBoolean());
+        Assert.Equal("Requisição inválida.", documento.RootElement.GetProperty("message").GetString());
+        Assert.Empty(documento.RootElement.GetProperty("errors").EnumerateObject());
+        Assert.DoesNotContain("NullReferenceException", corpo);
+        Assert.Null(servidor.Categorias.UltimoSalvo);
+        Assert.Null(servidor.Produtos.UltimoSalvo);
+        Assert.Null(servidor.Clientes.UltimoSalvo);
+        Assert.Null(servidor.Enderecos.UltimoSalvo);
     }
 
     [Fact]
@@ -230,7 +292,9 @@ public class ApiHttpContractTests
             WebApplication app,
             Uri baseAddress,
             CategoriaServiceFalso categorias,
+            ProdutoServiceFalso produtos,
             ClienteServiceFalso clientes,
+            EnderecoServiceFalso enderecos,
             DashboardServiceFalso dashboard,
             PedidoServiceFalso pedidos,
             JobAgendadoServiceFalso jobs,
@@ -240,7 +304,9 @@ public class ApiHttpContractTests
             _app = app;
             BaseAddress = baseAddress;
             Categorias = categorias;
+            Produtos = produtos;
             Clientes = clientes;
+            Enderecos = enderecos;
             Dashboard = dashboard;
             Pedidos = pedidos;
             Jobs = jobs;
@@ -252,7 +318,11 @@ public class ApiHttpContractTests
 
         public CategoriaServiceFalso Categorias { get; }
 
+        public ProdutoServiceFalso Produtos { get; }
+
         public ClienteServiceFalso Clientes { get; }
+
+        public EnderecoServiceFalso Enderecos { get; }
 
         public DashboardServiceFalso Dashboard { get; }
 
@@ -278,7 +348,9 @@ public class ApiHttpContractTests
                 Categoria = new CategoriaModel { IdCategoria = 3, Nome = "Bebidas" },
                 Categorias = new[] { new CategoriaModel { IdCategoria = 3, Nome = "Bebidas" } }
             };
+            var produtos = new ProdutoServiceFalso();
             var clientes = new ClienteServiceFalso();
+            var enderecos = new EnderecoServiceFalso();
             var dashboard = new DashboardServiceFalso();
             var pedidos = new PedidoServiceFalso();
             var jobs = new JobAgendadoServiceFalso
@@ -289,8 +361,11 @@ public class ApiHttpContractTests
             var agendamentos = new JobSchedulerDispatchFalso();
 
             builder.Services.AddSingleton<ICategoriaService>(categorias);
+            builder.Services.AddSingleton<IProdutoService>(produtos);
             builder.Services.AddSingleton<IClienteService>(clientes);
+            builder.Services.AddSingleton<IEnderecoService>(enderecos);
             builder.Services.AddSingleton<IDashboardService>(dashboard);
+            builder.Services.AddSingleton<DashboardPeriodoValidator>();
             builder.Services.AddSingleton<IPedidoService>(pedidos);
             builder.Services.AddSingleton<IJobAgendadoService>(jobs);
             builder.Services.AddSingleton<IJobExecucaoConsulta>(execucoes);
@@ -323,7 +398,9 @@ public class ApiHttpContractTests
                 app,
                 new Uri(endereco),
                 categorias,
+                produtos,
                 clientes,
+                enderecos,
                 dashboard,
                 pedidos,
                 jobs,
@@ -367,6 +444,52 @@ public class ApiHttpContractTests
             UltimoIdExcluido = id;
             return Task.FromResult(ExcluirResultado);
         }
+    }
+
+    private sealed class ProdutoServiceFalso : IProdutoService
+    {
+        public ProdutoModel? UltimoSalvo { get; private set; }
+
+        public Task<IReadOnlyList<ProdutoModel>> ListarAsync() =>
+            Task.FromResult<IReadOnlyList<ProdutoModel>>(Array.Empty<ProdutoModel>());
+
+        public Task<ProdutoModel> ObterAsync(int id) => Task.FromResult<ProdutoModel>(null!);
+
+        public Task<IReadOnlyList<CategoriaModel>> ListarCategoriasAsync() =>
+            Task.FromResult<IReadOnlyList<CategoriaModel>>(Array.Empty<CategoriaModel>());
+
+        public Task<ServiceResult> SalvarAsync(ProdutoModel produto)
+        {
+            UltimoSalvo = produto;
+            return Task.FromResult(ServiceResult.Ok());
+        }
+
+        public Task<ServiceResult> ExcluirAsync(int id) => Task.FromResult(ServiceResult.Ok());
+    }
+
+    private sealed class EnderecoServiceFalso : IEnderecoService
+    {
+        public EnderecoModel? UltimoSalvo { get; private set; }
+
+        public Task<IReadOnlyList<EnderecoModel>> ListarAsync(int clienteId) =>
+            Task.FromResult<IReadOnlyList<EnderecoModel>>(Array.Empty<EnderecoModel>());
+
+        public Task<ClienteModel> ObterClienteAsync(int clienteId) =>
+            Task.FromResult<ClienteModel>(null!);
+
+        public Task<EnderecoModel> ObterAsync(int clienteId, int enderecoId) =>
+            Task.FromResult<EnderecoModel>(null!);
+
+        public Task<ServiceResult> SalvarAsync(int clienteId, EnderecoModel endereco)
+        {
+            UltimoSalvo = endereco;
+            return Task.FromResult(ServiceResult.Ok());
+        }
+
+        public Task<ServiceResult> ExcluirAsync(int clienteId, int enderecoId) =>
+            Task.FromResult(ServiceResult.Ok());
+
+        public string NormalizarCep(string cep) => cep;
     }
 
     private sealed class ClienteServiceFalso : IClienteService
@@ -460,45 +583,4 @@ public class ApiHttpContractTests
         public Task<ServiceResult> ReabrirAsync(int idPedido, string motivo) => throw new NotSupportedException();
     }
 
-    private sealed class JobAgendadoServiceFalso : IJobAgendadoService
-    {
-        public JobAgendadoModel? Job { get; init; }
-
-        public int? UltimoIdAlternado { get; private set; }
-
-        public bool? UltimoAtivo { get; private set; }
-
-        public Task<IReadOnlyList<JobAgendadoModel>> ListarAsync() =>
-            Task.FromResult<IReadOnlyList<JobAgendadoModel>>(Array.Empty<JobAgendadoModel>());
-
-        public Task<IReadOnlyDictionary<int, string>> ObterEstadosAsync() =>
-            Task.FromResult<IReadOnlyDictionary<int, string>>(new Dictionary<int, string>());
-
-        public Task<JobAgendadoModel> ObterAsync(int id) => Task.FromResult(Job!);
-
-        public Task<ServiceResult<JobAgendadoModel>> SalvarAsync(JobAgendadoModel job, bool inclusao) =>
-            Task.FromResult(ServiceResult<JobAgendadoModel>.Ok(job));
-
-        public Task<ServiceResult> ExcluirAsync(int id) => Task.FromResult(ServiceResult.Ok());
-
-        public Task<ServiceResult> AlternarAtivoAsync(int id, bool ativo)
-        {
-            UltimoIdAlternado = id;
-            UltimoAtivo = ativo;
-            return Task.FromResult(ServiceResult.Ok());
-        }
-
-        public Task<JobPainelModel> ObterPainelAsync() => Task.FromResult(new JobPainelModel());
-    }
-
-    private sealed class JobExecucaoConsultaFalso : IJobExecucaoConsulta
-    {
-        public Task<IReadOnlyList<JobExecucaoModel>> ListarAsync(int jobAgendadoId) =>
-            Task.FromResult<IReadOnlyList<JobExecucaoModel>>(Array.Empty<JobExecucaoModel>());
-    }
-
-    private sealed class JobSchedulerDispatchFalso : IJobSchedulerDispatch
-    {
-        public Task DispararAgoraAsync(int idJobAgendado) => Task.CompletedTask;
-    }
 }

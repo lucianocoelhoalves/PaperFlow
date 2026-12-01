@@ -93,7 +93,7 @@ public sealed class MovimentoPedidosWorkflowService : IMovimentoPedidosWorkflowS
 
         try
         {
-            categoriaAtual = JobExecucaoResultadoCategoria.ValidacaoNegocio;
+            categoriaAtual = JobExecucaoResultadoCategoria.Persistencia;
             var job = await _jobs.ObterAsync(idJobAgendado);
             if (job == null)
             {
@@ -148,10 +148,7 @@ public sealed class MovimentoPedidosWorkflowService : IMovimentoPedidosWorkflowS
 
             if (!registroEmail.Success)
             {
-                return MovimentoPedidosWorkflowResultado.ComFalha(
-                    ResultadoEmail,
-                    null,
-                    ResultadoEmail.Categoria);
+                return await SinalizarFalhaAsync(idExecucao, ResultadoEmail);
             }
 
             if (!envio.Success)

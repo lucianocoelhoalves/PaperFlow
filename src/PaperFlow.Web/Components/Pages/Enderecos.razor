@@ -1,9 +1,11 @@
 @page "/enderecos/{ClienteId:int}"
+@using PaperFlow.Observability
 @inject IApiClient Api
 @inject IConfirmService Confirmacoes
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
 @inject NavigationManager Navigation
+@inject ILogger<Enderecos> Logger
 
 <PageHeader Modulo="Cadastros / Clientes" Titulo="Endereços">
     <SubtituloConteudo>
@@ -100,8 +102,14 @@ else
             Cliente = await Api.GetAsync<ClienteModel>($"enderecos/cliente/{ClienteId}/dados");
             Itens = await Api.GetAsync<List<EnderecoModel>>($"enderecos/cliente/{ClienteId}");
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            var campos = ExceptionLogging.ObterCampos(ex);
+            Logger.LogError(
+                "Falha ao carregar os endereços. ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
             Notificacoes.Error("Não foi possível carregar os endereços.");
             Itens = new List<EnderecoModel>();
         }

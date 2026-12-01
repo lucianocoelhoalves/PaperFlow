@@ -1,3 +1,4 @@
+using static PaperFlow.Tests.AguardarAsyncHelper;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -8,6 +9,7 @@ using PaperFlow.Validators;
 
 namespace PaperFlow.Tests;
 
+[Trait("Category", "PostgreSQL")]
 public class PostgresPedidoIntegrationTests : IAsyncLifetime
 {
     private static readonly TimeSpan TempoLimite = TimeSpan.FromSeconds(10);
@@ -19,29 +21,7 @@ public class PostgresPedidoIntegrationTests : IAsyncLifetime
     private PostgresTestDatabase _database = null!;
     private PedidoService _service = null!;
 
-    private static async Task<T> AguardarAsync<T>(Task<T> tarefa, string operacao)
-    {
-        try
-        {
-            return await tarefa.WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
-    private static async Task AguardarAsync(Task tarefa, string operacao)
-    {
-        try
-        {
-            await tarefa.WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
     public async Task InitializeAsync()
     {

@@ -89,7 +89,9 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
                 continue;
             }
 
-            job.ProximaExecucao = agendamento.ProximaExecucaoUtc?.LocalDateTime;
+            job.ProximaExecucao = agendamento.ProximaExecucaoUtc.HasValue
+                ? PaperFlowTime.ParaHorarioLocal(agendamento.ProximaExecucaoUtc.Value)
+                : null;
             job.Estado = ObterEstado(job, emExecucao, agendamento.Estado);
         }
 
@@ -123,7 +125,8 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
         var email = job.Email.Trim();
 
         if (await context.JobsAgendados.AnyAsync(item =>
-                item.Nome.ToLower() == nome.ToLower() && (inclusao || item.IdJobAgendado != job.IdJobAgendado)))
+                item.Nome.ToLower() == nome.ToLower() &&
+                (inclusao || item.IdJobAgendado != job.IdJobAgendado)))
         {
             erros.AddError(nameof(job.Nome), "Já existe um job com este nome.");
             return ServiceResult<JobAgendadoModel>.Fail("Revise os campos destacados.", erros.ToDictionary());
@@ -271,7 +274,7 @@ public sealed class JobAgendadoService : IJobAgendadoService, IJobAgendadoConsul
             ExecucoesHoje = await context.JobExecucoes.CountAsync(execucao => execucao.IniciadoEm >= hoje),
             ProximaExecucao = agendamentos.Values
                 .Where(item => item.ProximaExecucaoUtc.HasValue)
-                .Select(item => item.ProximaExecucaoUtc.Value.LocalDateTime)
+                .Select(item => PaperFlowTime.ParaHorarioLocal(item.ProximaExecucaoUtc.Value))
                 .OrderBy(item => item)
                 .FirstOrDefault(),
             FalhasPeriodo = await context.JobExecucoes.CountAsync(execucao =>

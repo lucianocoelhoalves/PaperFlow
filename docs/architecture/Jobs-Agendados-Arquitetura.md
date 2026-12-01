@@ -227,12 +227,12 @@ Todos os caminhos são relativos à raiz do repositório. "Não identificado" in
 - **[I]** `threadCount` não configurado → padrão do Quartz; paralelismo global não é controlado pelo projeto.
 - **[C]** Concorrência por job é bloqueada em dois níveis: `[DisallowConcurrentExecution]` em `MovimentoPedidosJob.cs:6` e `.DisallowConcurrentExecution()` no `JobBuilder` (`QuartzJobSchedulerService.cs:130`).
 - **[C]** `WaitForJobsToComplete = true` (`Program.cs:82`) faz o hosted service aguardar execuções em andamento no shutdown. `JobAgendadoStartupHostedService.StopAsync` é no-op (`...:22`).
-- **[C]** Não há tratamento de exceção no `StartAsync` do hosted service customizado; falha propaga e pode impedir o boot (`JobAgendadoStartupHostedService.cs:12-20`).
+- **[C]** `StartAsync` do hosted service customizado registra a exceção com tipo/SQLState e a relança; falha pode impedir o boot (`JobAgendadoStartupHostedService.cs:44-53`).
 
 ### 7.4 Recuperação após reinicialização
 
-- **[C]** `JobAgendadoStartupHostedService.StartAsync` cria um escopo manual (`IServiceScopeFactory`), resolve `IJobSchedulerService` e `IJobExecucaoService` e executa, em ordem:
-  1. `SincronizarTodosAsync()` — recarrega todos os `JobAgendado` do banco, chama `SincronizarAsync` para cada um e remove triggers órfãos do grupo `paperflow-triggers` cujo `ParseJobId` não corresponde a um id existente (`QuartzJobSchedulerService.cs:19-35`).
+- **[C]** `JobAgendadoStartupHostedService.StartAsync` cria um escopo manual (`IServiceScopeFactory`), resolve `IJobSchedulerManutencao` e `IJobExecucaoRecuperacao` e executa, em ordem:
+  1. `RepararAsync(cancellationToken)` — reconcilia banco e Quartz, cria/corrige jobs e triggers, remove recursos órfãos e aborta o boot se houver `ErrosConsultas` (`JobAgendadoStartupHostedService.cs:29-39`).
   2. `RecuperarExecucoesInterrompidasAsync()` — marca como `Falhou` execuções `Executando`/`Aguardando` com `IniciadoEm < agora.AddHours(-1)` (`JobExecucaoService.cs:177-202`).
 - **[C]** `SincronizarAsync` usa `ScheduleJob(..., new ScheduleJobOptions { Replace = true, Paused = !job.Ativo })` e, se ativo, `ResumeTrigger` (`QuartzJobSchedulerService.cs:37-52`). Portanto agendamentos persistidos são reconstruídos no scheduler a cada boot.
 - **[I]** A ordem de inicialização dos `IHostedService`s segue a ordem de registro (Quartz em `Program.cs:82` antes do customizado em `:83`); é convenção do host, não garantia explícita no código.
@@ -255,8 +255,8 @@ Todos os caminhos são relativos à raiz do repositório. "Não identificado" in
 
 1. **[C]** `JobFormDialog.Salvar` normaliza `DiasSemana` (filtro `0..6`, `Distinct`, `OrderBy`) e envia `POST` ou `PUT` (`JobFormDialog.razor:167-197`). O horário é convertido por `AplicarHora` com `TimeSpan.TryParseExact` nos formatos `hh\:mm` e `h\:mm` (`:149-165`).
 2. **[C]** `JobsAgendadosController.Salvar` chama `_jobs.SalvarAsync(job, inclusao: true)` (`JobsAgendadosController.cs:53-57`).
-3. **[C]** `JobAgendadoService.SalvarAsync` (`JobAgendadoService.cs:93-166`): valida com `JobAgendadoValidator`; trim de `Nome`/`Email`; rejeita nome duplicado com `ToLower()`; força `Tipo = MovimentoPedidos`; zera segundos de `HoraDiaria`; normaliza dias; anula `IntervaloMinutos` quando `Frequencia != Intervalo`; preenche `DataCriacao`/`DataAtualizacao`; salva; sincroniza com o Quartz.
-4. **[C]** Mensagens: `"Job agendado criado com sucesso."` / `"Job agendado alterado com sucesso."`; se a sincronização falhar, a mensagem ganha o sufixo `"A sincronização do agendamento será repetida na próxima inicialização."` (`:256-267`). A falha é engolida — a operação ainda responde sucesso.
+3. **[C]** `JobAgendadoService.SalvarAsync` (`JobAgendadoService.cs:113-190`): valida com `JobAgendadoValidator`; trim de `Nome`/`Email`; rejeita nome duplicado com `ToLower()`; força `Tipo = MovimentoPedidos`; zera segundos de `HoraDiaria`; normaliza dias; anula `IntervaloMinutos` quando `Frequencia != Intervalo`; preenche `DataCriacao`/`DataAtualizacao`; salva; sincroniza com o Quartz.
+4. **[C]** Mensagens: `"Job agendado criado com sucesso."` / `"Job agendado alterado com sucesso."`; se a sincronização falhar, retorna `Fail` com `"Os dados do job foram salvos, mas a sincronização do agendamento falhou. O agendamento pode não estar ativo até a próxima inicialização."` (`JobAgendadoService.cs:12-14,189`).
 
 ### 8.2 Edição
 
@@ -282,9 +282,9 @@ Todos os caminhos são relativos à raiz do repositório. "Não identificado" in
 
 | Frequência | Trigger criada | `StartAt` | Misfire | Fuso |
 |---|---|---|---|---|
-| `Diaria = 1` | `CalendarIntervalScheduleBuilder` com `WithInterval(1, IntervalUnit.Day)` | `ProximoHorarioDiario(agora, HoraDiaria)` — se o horário de hoje já passou, usa amanhã (`QuartzJobSchedulerService.cs:182-190`) | `DoNothing` | `StartAt` usa offset local do host (`:139`) **[I]** |
-| `Semanal = 3` | `CronExpressionBuilder.Create().AtTime(TimeOnly(HoraDiaria)).WithDaysOfWeek(ObterDiasSemana()).Build()` → `CronScheduleBuilder.Create(expressao)` | `agora` (`:144`) | `DoNothing` | **`InTimeZone(TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo"))`** (`:170`) |
-| `Intervalo = 2` | `SimpleScheduleBuilder` com `WithInterval(IntervaloMinutos ?? 5)` e `RepeatForever()` | `agora.AddMinutes(IntervaloMinutos ?? 5)` | `NextWithExistingCount` | offset local do host **[I]** |
+| `Diaria = 1` | `CalendarIntervalScheduleBuilder` com `WithInterval(1, IntervalUnit.Day)` | `ProximoHorarioDiario(agora, HoraDiaria)` — se o horário de hoje já passou, usa amanhã | `DoNothing` | `StartAt` usa `PaperFlowTime.Agora`, com offset de `America/Sao_Paulo` |
+| `Semanal = 3` | `CronExpressionBuilder.Create().AtTime(TimeOnly(HoraDiaria)).WithDaysOfWeek(ObterDiasSemana()).Build()` → `CronScheduleBuilder.Create(expressao)` | `PaperFlowTime.Agora` | `DoNothing` | **`InTimeZone(PaperFlowTime.FusoHorario)`**, isto é, `America/Sao_Paulo` |
+| `Intervalo = 2` | `SimpleScheduleBuilder` com `WithInterval(IntervaloMinutos ?? 5)` e `RepeatForever()` | `PaperFlowTime.Agora.AddMinutes(IntervaloMinutos ?? 5)` | `NextWithExistingCount` | offset de `America/Sao_Paulo` |
 
 **Configuração semanal segunda a sexta às 08h (caso citado no escopo):** **[C]** `DiasSemana="12345"`, `HoraDiaria=08:00` gera, via `CronExpressionBuilder`, uma expressão com `0 0 8` e `MON..FRI`, sem `SAT`/`SUN`, com timezone `America/Sao_Paulo`. Isso é comprovado por `tests/PaperFlow.Tests/QuartzJobSchedulerServiceTests.cs:151-175,216-254`. A string completa da expressão é produzida pela API do Quartz; **o projeto não monta a string cron manualmente**.
 
@@ -302,7 +302,7 @@ Todos os caminhos são relativos à raiz do repositório. "Não identificado" in
 | `DiasSemana` | para Semanal: não vazio, sem duplicatas, somente `'0'`..`'6'` | "Selecione ao menos um dia da semana." |
 | `IntervaloMinutos` | para Intervalo: 5 a 1440 | "Informe um intervalo entre 5 e 1440 minutos." |
 
-**[C]** O parâmetro `inclusao` do validador é declarado mas não utilizado. **[C]** Unicidade de nome é verificada no serviço, não no validador. **[I]** O índice único no banco é case-sensitive por collation padrão do PostgreSQL, enquanto a checagem em memória usa `ToLower()` — a regra da aplicação é mais restritiva.
+**[C]** O parâmetro `inclusao` do validador é declarado mas não utilizado. **[C]** Unicidade de nome é verificada no serviço com `ToLower()` e no banco por índice único funcional `lower("Nome")`, criado pela migration `20261127115957_JobAgendadoNomeCaseInsensitiveUnico`; a regra passa a ser case-insensitive também no PostgreSQL.
 
 ## 9. Execução automática
 
@@ -514,14 +514,14 @@ Todos os caminhos são relativos à raiz do repositório. "Não identificado" in
 
 | Aspecto | Implementação real |
 |---|---|
-| Logs estruturados | Apenas `ILogger<GlobalExceptionHandler>` (`GlobalExceptionHandler.cs:20-24`). Os serviços de jobs **não** usam `ILogger` |
+| Logs estruturados | `ILogger<GlobalExceptionHandler>`, `ILogger<JobAgendadoService>`, `ILogger<JobAgendadoStartupHostedService>` e `ILogger<MovimentoPedidosJob>` |
 | Configuração de log | `Logging:LogLevel:*` em `appsettings*.json`; categorias de HealthChecks e EF Database.Command em `Warning` |
 | Monitoramento de execução | histórico em `JobExecucao`/`JobExecucaoEmail`; cards do painel; endpoint `GET .../estados` com polling pós-disparo |
 | Health | `/health` com `Predicate = _ => false` (sempre saudável); `/health/ready` com `DatabaseHealthCheck` (tag `ready`, 5 s) — `Program.cs:117-136` |
 | Banco indisponível | Sem tratamento específico nos serviços de jobs; exceções propagam para API (`GlobalExceptionHandler`) ou impedem startup. `/health/ready` fica `Unhealthy` → 503 **[C/I]** |
 | SMTP indisponível | `ServiceResult.Fail`, `JobExecucaoEmail.Status=Falhou`, `JobExecucao.Status=Falhou`; job não relança **[C]** |
 | Exceções no job | `catch (Exception ex)` → `FalharAsync` com `JobExecucaoResultado` classificado; sem telemetria estruturada **[C]** |
-| Sincronização Quartz falha | engolida em `JobAgendadoService.SincronizarAsync`, mensagem de sucesso com aviso; repetição apenas no próximo boot **[C]** |
+| Sincronização Quartz falha | `ServiceResult.Fail` em `SalvarAsync`/`AlternarAtivoAsync`, com aviso; repetição apenas no próximo boot **[C]** |
 | `RegistrarEmailAsync` falha | retorno ignorado pelo job **[C]** |
 | Recuperação de órfãs | `RecuperarExecucoesInterrompidasAsync` no startup, limiar 1 hora **[C]** |
 | Estratégia de concorrência | `[DisallowConcurrentExecution]` + `JobKey` por agendamento + índices únicos parciais **[C]** |
@@ -1050,10 +1050,10 @@ flowchart TB
 
 1. SDK .NET `10.0.404` (ou compatível) e runtime .NET 10.
 2. PostgreSQL acessível com um database único para domínio e job store; connection string externa em `ConnectionStrings:PaperFlowContext`.
-3. Aplicação das migrations EF Core antes do primeiro boot (não há `Database.Migrate()` automático no `Program.cs`) **[I]**: `AdicionarJobsAgendados` e `AdicionarDiasSemanaJobAgendado` inclusive.
+3. Aplicação das migrations EF Core antes do primeiro boot (não há `Database.Migrate()` automático no `Program.cs`) **[I]**: `AdicionarJobsAgendados`, `AdicionarDiasSemanaJobAgendado` e `JobAgendadoNomeCaseInsensitiveUnico` inclusive.
 4. Permissões de DDL para `ProvisionSchema()` criar/validar o schema do Quartz no boot **[I]** — requisito operacional crítico.
 5. Acesso de saída ao servidor SMTP (porta 587/STARTTLS na configuração versionada) e segredo SMTP fornecido por secret manager/env.
-6. Tempo do host: cron semanal usa `America/Sao_Paulo`; diária/intervalo e exibições usam o fuso local do host **[I]**. Recomenda-se alinhar o host ao fuso de São Paulo.
+6. Fuso unificado em `PaperFlowTime`/`JobConstants`: `America/Sao_Paulo` para diária, semanal, intervalo e exibições; não é necessário alinhar o fuso local do host.
 7. `ASPNETCORE_ENVIRONMENT` definido; em produção, HTTPS/Kestrel e `AllowedHosts=paperflow` (`appsettings.Production.json`).
 8. Se executado como Windows Service, `UseWindowsService()` e `ContentRootPath=AppContext.BaseDirectory` (`Program.cs:18-29`).
 9. Não há autenticação/autorização na aplicação — proteger por infraestrutura **[I]**.
@@ -1110,23 +1110,23 @@ A sequência abaixo usa apenas os componentes independentes (item 23.1). Critér
 
 ## 24. Limitações, riscos e pontos de atenção
 
-1. **[C]** Nenhum `ILogger` nos serviços/job; diagnóstico depende do histórico e de toasts.
+1. **[C]** Serviços/job usam `ILogger`, mas o diagnóstico de UI ainda depende do histórico e de toasts.
 2. **[C]** Exceções no job são engolidas (`FalharAsync` sem rethrow); Quartz não registra falha de execução.
-3. **[C]** Falha de sincronização Quartz em `SalvarAsync`/`AlternarAtivoAsync` é convertida em mensagem de sucesso com aviso; sem retry automático até o próximo boot.
+3. **[C]** Falha de sincronização Quartz em `SalvarAsync`/`AlternarAtivoAsync` retorna `Fail` com aviso; os dados já salvos persistem e não há retry automático até o próximo boot.
 4. **[C]** Sem transação entre Quartz e banco na exclusão; ordem Quartz → EF pode deixar estado inconsistente.
 5. **[C]** `RegistrarEmailAsync` tem retorno ignorado; trilha de e-mail pode falhar silenciosamente.
-6. **[C/I]** Fuso: somente o cron semanal usa `America/Sao_Paulo`; diária/intervalo e `Próxima execução` usam o fuso local do host.
+6. **[C]** Fuso: `PaperFlowTime` centraliza `America/Sao_Paulo` para `Now`, diária, intervalo, semanal e `Próxima execução`; não depende mais do fuso local do host.
 7. **[C/I]** Rótulo de período do HTML usa `FimExclusivo.AddDays(-1)` também para relatórios intervalados — pode exibir intervalo incoerente.
 8. **[I]** `ObterEstado` pode devolver `null` na listagem quando não há trigger, enquanto o polling mostra "Agendado".
 9. **[C]** `Tipo` não é atualizado na edição, embora seja validado no payload.
 10. **[C]** Parâmetro `inclusao` do validador não é usado.
-11. **[I]** Duplicidade de nome: checagem `ToLower()` na aplicação vs índice único do banco sujeito à collation.
+11. **[C]** Duplicidade de nome: checagem `ToLower()` na aplicação e índice único funcional `lower("Nome")` no PostgreSQL.
 12. **[C]** Status `Falhou` não tem índice único: retries na mesma referência são permitidos.
 13. **[C]** Limpeza global (`SincronizarTodosAsync`) não remove triggers manuais órfãs nem JobDetails sem trigger.
 14. **[C]** `/health` não executa nenhum check; apenas `/health/ready` verifica o banco.
 15. **[C]** Sem autenticação/autorização na API/página — depende de proteção externa.
 16. **[C/I]** `ProvisionSchema()` exige permissões de DDL em produção; efeito exato e prefixo das tabelas **não confirmados** no repositório.
-17. **[C]** `JobAgendadoStartupHostedService.StartAsync` sem `try/catch`: exceção pode impedir o boot.
+17. **[C]** `JobAgendadoStartupHostedService.StartAsync` registra a exceção com tipo/SQLState e a relança; ainda pode impedir o boot.
 18. **[I]** Ordem dos hosted services baseada em convenção do host, não declarada explicitamente.
 19. **[C]** UI usa `_ = MonitorarEstadoAsync(...)` (fire-and-forget); não há auto-refresh geral.
 20. **[C]** Não há testes para job real, SMTP, controller, DI e startup; testes do scheduler usam `RAMJobStore`, não o job store persistente.

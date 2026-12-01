@@ -24,6 +24,7 @@ public sealed class RelatorioMovimentoHtmlRenderer : IRelatorioMovimentoHtmlRend
         html.AppendLine("<div class=\"card\">");
         html.AppendLine("<h1>Relatório de movimentação de pedidos</h1>");
         var fimInclusivo = relatorio.FimExclusivo > DateTime.MinValue
+            && relatorio.FimExclusivo.TimeOfDay == TimeSpan.Zero
             ? relatorio.FimExclusivo.AddDays(-1)
             : relatorio.FimExclusivo;
         html.AppendLine($"<p>Referência: {relatorio.DataReferencia.ToString("dd/MM/yyyy", Cultura)} " +

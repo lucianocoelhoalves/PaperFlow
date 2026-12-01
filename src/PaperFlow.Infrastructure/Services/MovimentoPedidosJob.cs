@@ -96,7 +96,7 @@ public sealed class MovimentoPedidosJob : IJob
 
         if (context.Trigger is ICronTrigger cron)
         {
-            var instante = new DateTimeOffset(DateTime.SpecifyKind(agora, DateTimeKind.Local));
+            var instante = new DateTimeOffset(agora, PaperFlowTime.FusoHorario.GetUtcOffset(agora));
             return TimeZoneInfo.ConvertTime(instante, cron.TimeZone).DateTime.Date;
         }
 

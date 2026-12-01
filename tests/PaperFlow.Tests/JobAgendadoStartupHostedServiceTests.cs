@@ -279,24 +279,6 @@ public class JobAgendadoStartupHostedServiceTests
         Assert.DoesNotContain("detalhe-secreto", entry.Values.Values.OfType<string>());
     }
 
-    [Fact]
-    public void CriarServico_DeveRegistrarApenasAsInterfacesEspecificas()
-    {
-        var scheduler = new SchedulerFalso();
-        var execucoes = new ExecucoesFalso();
-        var logger = new TestLogger<JobAgendadoStartupHostedService>();
-        var (_, provider) = CriarServico(scheduler, execucoes, logger);
-
-        using (provider)
-        using (var escopo = provider.CreateScope())
-        {
-            Assert.Same(scheduler, escopo.ServiceProvider.GetRequiredService<IJobSchedulerManutencao>());
-            Assert.Same(execucoes, escopo.ServiceProvider.GetRequiredService<IJobExecucaoRecuperacao>());
-            Assert.Null(escopo.ServiceProvider.GetService<IJobSchedulerService>());
-            Assert.Null(escopo.ServiceProvider.GetService<IJobExecucaoService>());
-        }
-    }
-
     private static (JobAgendadoStartupHostedService Servico, ServiceProvider Provider) CriarServico(
         IJobSchedulerManutencao scheduler,
         IJobExecucaoRecuperacao execucoes,

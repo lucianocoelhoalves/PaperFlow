@@ -1,10 +1,12 @@
 @page "/pedidos"
 @page "/pedidos/{ClienteId:int}"
+@using PaperFlow.Observability
 @inject IApiClient Api
 @inject IConfirmService Confirmacoes
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
 @inject NavigationManager Navigation
+@inject ILogger<Pedidos> Logger
 
 <PageHeader Modulo="Operação" Titulo="Pedidos" Subtitulo="@Subtitulo">
     <ConteudoCentral>
@@ -171,8 +173,14 @@ else
             }
             Inicializado = true;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            var campos = ExceptionLogging.ObterCampos(ex);
+            Logger.LogError(
+                "Falha ao carregar os pedidos. ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
             Notificacoes.Error("Não foi possível carregar os pedidos.");
             Itens = new List<PedidoModel>();
             Inicializado = true;

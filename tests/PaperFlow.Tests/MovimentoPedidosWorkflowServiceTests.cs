@@ -12,6 +12,7 @@ public class MovimentoPedidosWorkflowServiceTests
     private const string MensagemRelatorio = "Não foi possível gerar o relatório de movimentação.";
     private const string MensagemEmail = "Não foi possível enviar o e-mail.";
     private const string MensagemConclusao = "Não foi possível registrar a conclusão da execução.";
+    private const string MensagemPersistencia = "Não foi possível registrar a execução do job.";
     private const string MensagemInicio = "Não foi possível iniciar a execução do job.";
     private const string MensagemCancelamento = "Execução cancelada.";
     private static readonly DateTime Referencia = new(2026, 11, 24, 10, 30, 0);
@@ -145,6 +146,31 @@ public class MovimentoPedidosWorkflowServiceTests
     }
 
     [Fact]
+    public async Task ExecutarAsync_ExcecaoNaConsultaDoJob_DeveRegistrarFalhaDePersistencia()
+    {
+        var (servico, execucoes, email) = CriarServico(
+            jobs: new JobsFalso { Falha = new InvalidOperationException("falha-leitura-secreta") });
+
+        var resultado = await ExecutarAsync(servico);
+
+        var falha = Assert.IsType<JobExecucaoResultado>(resultado.Falha);
+        Assert.Equal(JobExecucaoResultadoCategoria.Persistencia, falha.Categoria);
+        Assert.Equal(MensagemPersistencia, falha.MensagemSegura);
+        Assert.IsType<InvalidOperationException>(resultado.ExcecaoOriginal);
+        var persistida = Assert.Single(execucoes.Falhas);
+        Assert.Equal(JobExecucaoResultadoCategoria.Persistencia, persistida.Categoria);
+        Assert.Equal(MensagemPersistencia, persistida.MensagemSegura);
+        Assert.DoesNotContain("falha-leitura-secreta", persistida.MensagemSegura);
+        Assert.Equal(1, execucoes.Inicios);
+        Assert.Empty(execucoes.Conclusoes);
+        Assert.Empty(execucoes.Cancelamentos);
+        Assert.Empty(execucoes.Emails);
+        Assert.Empty(email.Envios);
+        Assert.False(resultado.Idempotente);
+        Assert.False(resultado.Cancelado);
+    }
+
+    [Fact]
     public async Task ExecutarAsync_TipoNaoSuportado_DeveRegistrarFalhaSegura()
     {
         var agendado = CriarAgendado();
@@ -242,7 +268,7 @@ public class MovimentoPedidosWorkflowServiceTests
     }
 
     [Fact]
-    public async Task ExecutarAsync_RegistroDeEmailFalha_DeveEvitarSegundaFalha()
+    public async Task ExecutarAsync_RegistroDeEmailFalha_DeveRegistrarFalhaPrimariaSemFalhaSecundaria()
     {
         var execucoes = new ExecucoesFalso
         {
@@ -258,14 +284,63 @@ public class MovimentoPedidosWorkflowServiceTests
 
         var falha = Assert.IsType<JobExecucaoResultado>(resultado.Falha);
         Assert.Equal(MensagemEmail, falha.MensagemSegura);
-        Assert.Equal(JobExecucaoResultadoCategoria.Email, resultado.CategoriaFalhaSecundaria);
+        Assert.Null(resultado.CategoriaFalhaSecundaria);
+        Assert.Null(resultado.ExcecaoOriginal);
         Assert.Null(resultado.ExcecaoFalhaSecundaria);
-        Assert.Empty(execucoes.Falhas);
+        var persistida = Assert.Single(execucoes.Falhas);
+        Assert.Equal(JobExecucaoResultadoCategoria.Email, persistida.Categoria);
         var registro = Assert.Single(execucoes.Emails);
         Assert.Equal(JobEmailStatus.Falhou, registro.Status);
         Assert.Equal(MensagemEmail, registro.Erro);
         Assert.DoesNotContain("MailKit", registro.Erro);
         Assert.DoesNotContain("segredo de autenticação", registro.Erro);
+        Assert.Empty(execucoes.Conclusoes);
+    }
+
+    [Fact]
+    public async Task ExecutarAsync_RegistroDeEmailEFalhaDeSinalizacaoFalham_DeveExporFalhaSecundaria()
+    {
+        var execucoes = new ExecucoesFalso
+        {
+            RegistrarEmailResultado = ServiceResult.Fail("detalhe técnico do registro"),
+            FalharResultado = ServiceResult.Fail("execução já encerrada")
+        };
+        var email = new EmailFalso
+        {
+            Resultado = ServiceResult.Fail("segredo SMTP")
+        };
+        var (servico, _, _) = CriarServico(execucoes: execucoes, email: email);
+
+        var resultado = await ExecutarAsync(servico);
+
+        Assert.Equal(MensagemEmail, Assert.IsType<JobExecucaoResultado>(resultado.Falha).MensagemSegura);
+        Assert.Equal(JobExecucaoResultadoCategoria.Email, resultado.CategoriaFalhaSecundaria);
+        Assert.Null(resultado.ExcecaoOriginal);
+        Assert.Null(resultado.ExcecaoFalhaSecundaria);
+        var persistida = Assert.Single(execucoes.Falhas);
+        Assert.Equal(JobExecucaoResultadoCategoria.Email, persistida.Categoria);
+        Assert.Single(execucoes.Emails);
+        Assert.Empty(execucoes.Conclusoes);
+    }
+
+    [Fact]
+    public async Task ExecutarAsync_RegistroDeEmailFalhaESinalizacaoLanca_DevePreservarExcecaoSecundaria()
+    {
+        var excecaoRegistro = new InvalidOperationException("falha de persistência");
+        var execucoes = new ExecucoesFalso
+        {
+            RegistrarEmailResultado = ServiceResult.Fail("detalhe técnico do registro"),
+            FalharExcecao = excecaoRegistro
+        };
+        var (servico, _, _) = CriarServico(execucoes: execucoes, email: new EmailFalso());
+
+        var resultado = await ExecutarAsync(servico);
+
+        Assert.Equal(MensagemEmail, Assert.IsType<JobExecucaoResultado>(resultado.Falha).MensagemSegura);
+        Assert.Equal(JobExecucaoResultadoCategoria.Email, resultado.CategoriaFalhaSecundaria);
+        Assert.Null(resultado.ExcecaoOriginal);
+        Assert.Same(excecaoRegistro, resultado.ExcecaoFalhaSecundaria);
+        Assert.Single(execucoes.Falhas);
         Assert.Empty(execucoes.Conclusoes);
     }
 
@@ -426,52 +501,6 @@ public class MovimentoPedidosWorkflowServiceTests
             conclusao.Resultado);
         Assert.Empty(execucoes.Falhas);
         Assert.Empty(execucoes.Emails);
-    }
-
-    private sealed class JobsFalso : IJobAgendadoConsulta
-    {
-        public JobAgendadoModel? Job { get; init; }
-
-        public Task<JobAgendadoModel> ObterAsync(int id) =>
-            Task.FromResult(Job ?? null!);
-    }
-
-    private sealed class RelatorioFalso : IRelatorioMovimentoService
-    {
-        public Exception? Falha { get; init; }
-
-        public RelatorioMovimentoData Dados { get; init; } = CriarRelatorio(2);
-
-        public Task<RelatorioMovimentoData> GerarAsync(DateTime dataReferencia, TimeSpan? periodo = null) =>
-            Falha is not null
-                ? Task.FromException<RelatorioMovimentoData>(Falha)
-                : Task.FromResult(Dados);
-    }
-
-    private sealed class RendererFalso : IRelatorioMovimentoHtmlRenderer
-    {
-        public string Renderizar(RelatorioMovimentoData relatorio) => "<html><body>Relatório</body></html>";
-    }
-
-    private sealed class EmailFalso : IEmailService
-    {
-        public Exception? Falha { get; init; }
-
-        public ServiceResult Resultado { get; init; } = ServiceResult.Ok("E-mail enviado.");
-
-        public List<(string Destinatario, string Assunto, string Corpo, CancellationToken Token)> Envios { get; } = new();
-
-        public Task<ServiceResult> EnviarAsync(
-            string destinatario,
-            string assunto,
-            string corpoHtml,
-            CancellationToken cancellationToken = default)
-        {
-            Envios.Add((destinatario, assunto, corpoHtml, cancellationToken));
-            return Falha is not null
-                ? Task.FromException<ServiceResult>(Falha)
-                : Task.FromResult(Resultado);
-        }
     }
 
     private sealed class ExecucoesFalso : IJobExecucaoService

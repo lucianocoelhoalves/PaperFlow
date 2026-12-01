@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
+    <RunSettingsFilePath Condition="'$(ExecutarTestesPostgreSQL)' != 'true'">$(MSBuildThisFileDirectory)Testes.runsettings</RunSettingsFilePath>
   </PropertyGroup>
 
   <ItemGroup>

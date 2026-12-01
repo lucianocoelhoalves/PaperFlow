@@ -138,10 +138,21 @@ public class RelatorioMovimentoServiceTests : IAsyncLifetime
         var relatorio = await _service.GerarAsync(Referencia, TimeSpan.FromMinutes(30));
         var html = new RelatorioMovimentoHtmlRenderer().Renderizar(relatorio);
 
+        Assert.Equal(new DateTime(2026, 11, 23, 10, 30, 0), relatorio.FimExclusivo);
         Assert.Equal(1, relatorio.ResumoGeral.Pedidos);
         Assert.Contains("Papel B", html);
         Assert.Contains("#5", html);
         Assert.Contains("(período de 23/11/2026 a 23/11/2026)", html);
+    }
+
+    [Fact]
+    public async Task GerarAsync_ComJanelaDiaria_DeveRenderizarDiaAnteriorAoLimiteExclusivo()
+    {
+        var relatorio = await _service.GerarAsync(Referencia);
+        var html = new RelatorioMovimentoHtmlRenderer().Renderizar(relatorio);
+
+        Assert.Equal(new DateTime(2026, 11, 23), relatorio.FimExclusivo);
+        Assert.Contains("(período de 22/11/2026 a 22/11/2026)", html);
     }
 
     [Fact]

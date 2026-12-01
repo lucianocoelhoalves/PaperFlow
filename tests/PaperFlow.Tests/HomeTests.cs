@@ -49,6 +49,46 @@ public class HomeTests
         Assert.DoesNotContain("detalhe-secreto", entry.Values.Values.OfType<string>());
     }
 
+    public static IEnumerable<object[]> PaginasComTratamentoDeFalha => new[]
+    {
+        new object[] { typeof(Categorias) },
+        new object[] { typeof(Clientes) },
+        new object[] { typeof(Produtos) },
+        new object[] { typeof(Enderecos) },
+        new object[] { typeof(Pedidos) },
+        new object[] { typeof(JobsAgendados) }
+    };
+
+    [Theory]
+    [MemberData(nameof(PaginasComTratamentoDeFalha))]
+    public async Task CarregarAsync_QuandoApiFalha_DeveRegistrarLogSeguroNaPagina(Type tipoPagina)
+    {
+        var pagina = Activator.CreateInstance(tipoPagina)!;
+        var notificacoes = new NotificacoesFalso();
+        var logger = Activator.CreateInstance(typeof(TestLogger<>).MakeGenericType(tipoPagina))!;
+
+        DefinirMembro(pagina, "Api", new ApiFalso());
+        DefinirMembro(pagina, "Notificacoes", notificacoes);
+        DefinirMembro(pagina, "Logger", logger);
+
+        await InvocarCarregarAsync(pagina);
+
+        Assert.Single(notificacoes.Erros);
+        var entries = Assert.IsAssignableFrom<IReadOnlyList<TestLogEntry>>(
+            ObterMembro(logger, "Entries"));
+        var entry = Assert.Single(entries);
+        Assert.Equal(LogLevel.Error, entry.Level);
+        Assert.Null(entry.Exception);
+        Assert.Contains("Falha ao carregar", entry.Message);
+        Assert.Equal("System.InvalidOperationException", entry.Values["ExceptionType"]);
+        Assert.Equal("Npgsql.PostgresException", entry.Values["DatabaseExceptionType"]);
+        Assert.Equal("23505", entry.Values["SqlState"]);
+        Assert.DoesNotContain("senha-secreta", entry.Message);
+        Assert.DoesNotContain("detalhe-secreto", entry.Message);
+        Assert.DoesNotContain("senha-secreta", entry.Values.Values.OfType<string>());
+        Assert.DoesNotContain("detalhe-secreto", entry.Values.Values.OfType<string>());
+    }
+
     [Fact]
     public void ErrosIntervalo_SemDatas_DeveUsarMensagemCanonicaDaApplication()
     {
@@ -105,7 +145,7 @@ public class HomeTests
 
     private static async Task InvocarCarregarAsync(object pagina)
     {
-        var metodo = typeof(Home).GetMethod(
+        var metodo = pagina.GetType().GetMethod(
             "CarregarAsync",
             BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             ?? throw new InvalidOperationException("CarregarAsync não encontrado.");

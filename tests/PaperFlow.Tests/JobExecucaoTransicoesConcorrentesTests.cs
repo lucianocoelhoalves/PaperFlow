@@ -1,3 +1,4 @@
+using static PaperFlow.Tests.AguardarAsyncHelper;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -9,8 +10,6 @@ namespace PaperFlow.Tests;
 
 public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
 {
-    private static readonly TimeSpan LimiteEspera = TimeSpan.FromSeconds(10);
-
     private SqliteTestDatabase _database = null!;
     private readonly TestAppClock _clock = new();
     private JobExecucaoService _servico = null!;
@@ -41,30 +40,6 @@ public class JobExecucaoTransicoesConcorrentesTests : IAsyncLifetime
     {
         await using var context = _database.CreateContext();
         return await context.JobExecucoes.AsNoTracking().Include(item => item.Emails).ToListAsync();
-    }
-
-    private static async Task AguardarAsync(Task tarefa, string operacao)
-    {
-        try
-        {
-            await tarefa.WaitAsync(LimiteEspera);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
-
-    private static async Task<T> AguardarAsync<T>(Task<T> tarefa, string operacao)
-    {
-        try
-        {
-            return await tarefa.WaitAsync(LimiteEspera);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
     }
 
     private async Task<int> CriarExecucaoAsync(

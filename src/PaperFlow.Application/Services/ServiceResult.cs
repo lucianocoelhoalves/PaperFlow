@@ -47,7 +47,27 @@ public class ServiceResult<T> : ServiceResult
 
 public static class PaperFlowTime
 {
-    public static DateTime Now => DateTime.SpecifyKind(DateTime.Now, DateTimeKind.Unspecified);
+    public static TimeZoneInfo FusoHorario { get; } = TimeZoneInfo.FindSystemTimeZoneById(JobConstants.FusoHorario);
+
+    public static DateTime Now => DateTime.SpecifyKind(
+        TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, FusoHorario).DateTime,
+        DateTimeKind.Unspecified);
+
+    public static DateTimeOffset Agora
+    {
+        get
+        {
+            var agora = Now;
+            return new DateTimeOffset(agora, FusoHorario.GetUtcOffset(agora));
+        }
+    }
 
     public static DateTime Normalize(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Unspecified);
+
+    public static DateTime ParaHorarioLocal(DateTime utc) =>
+        DateTime.SpecifyKind(
+            TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), FusoHorario),
+            DateTimeKind.Unspecified);
+
+    public static DateTime ParaHorarioLocal(DateTimeOffset utc) => ParaHorarioLocal(utc.UtcDateTime);
 }

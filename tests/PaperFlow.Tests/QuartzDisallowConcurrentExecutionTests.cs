@@ -1,3 +1,4 @@
+using static PaperFlow.Tests.AguardarAsyncHelper;
 using Microsoft.Extensions.DependencyInjection;
 using Quartz;
 
@@ -5,8 +6,6 @@ namespace PaperFlow.Tests;
 
 public class QuartzDisallowConcurrentExecutionTests
 {
-    private static readonly TimeSpan TempoLimite = TimeSpan.FromSeconds(10);
-
     [Fact]
     public async Task DoisTriggersMesmoJobKey_ComDisallowConcurrentExecution_NaoSobrepoem()
     {
@@ -86,53 +85,9 @@ public class QuartzDisallowConcurrentExecutionTests
         }
     }
 
-    private static async Task<T> AguardarAsync<T>(Task<T> tarefa, string operacao)
-    {
-        try
-        {
-            return await tarefa.WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
-    private static async Task AguardarAsync(Task tarefa, string operacao)
-    {
-        try
-        {
-            await tarefa.WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
-    private static async Task<T> AguardarAsync<T>(ValueTask<T> tarefa, string operacao)
-    {
-        try
-        {
-            return await tarefa.AsTask().WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
-    private static async Task AguardarAsync(ValueTask tarefa, string operacao)
-    {
-        try
-        {
-            await tarefa.AsTask().WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
     internal sealed class EstadoConcorrencia
     {

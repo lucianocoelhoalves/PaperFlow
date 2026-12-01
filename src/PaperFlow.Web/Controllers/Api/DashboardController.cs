@@ -9,10 +9,14 @@ namespace PaperFlow.Controllers.Api;
 [Route("api/dashboard")]
 public sealed class DashboardController : ControllerBase
 {
-    private static readonly DashboardPeriodoValidator ValidadorPeriodo = new();
     private readonly IDashboardService _servico;
+    private readonly DashboardPeriodoValidator _validadorPeriodo;
 
-    public DashboardController(IDashboardService servico) => _servico = servico;
+    public DashboardController(IDashboardService servico, DashboardPeriodoValidator validadorPeriodo)
+    {
+        _servico = servico;
+        _validadorPeriodo = validadorPeriodo;
+    }
 
     [HttpGet]
     public async Task<ActionResult<DashboardData>> Obter(
@@ -20,7 +24,7 @@ public sealed class DashboardController : ControllerBase
         [FromQuery] DateTime? dataInicial = null,
         [FromQuery] DateTime? dataFinal = null)
     {
-        var erros = ValidadorPeriodo.Validate(periodo, dataInicial, dataFinal);
+        var erros = _validadorPeriodo.Validate(periodo, dataInicial, dataFinal);
         if (erros.HasErrors)
         {
             return BadRequest(DashboardPeriodoValidator.ObterPrimeiraMensagem(erros));

@@ -31,8 +31,15 @@ public sealed class EnderecosController : ControllerBase
     }
 
     [HttpPost("cliente/{clienteId:int}")]
-    public async Task<ApiResult> Salvar(int clienteId, [FromBody] EnderecoModel endereco) =>
-        (await _servico.SalvarAsync(clienteId, endereco)).ToApiResult();
+    public async Task<ApiResult> Salvar(int clienteId, [FromBody] EnderecoModel endereco)
+    {
+        if (endereco is null)
+        {
+            return ServiceResult.Fail("Requisição inválida.").ToApiResult();
+        }
+
+        return (await _servico.SalvarAsync(clienteId, endereco)).ToApiResult();
+    }
 
     [HttpDelete("cliente/{clienteId:int}/{enderecoId:int}")]
     public async Task<ApiResult> Excluir(int clienteId, int enderecoId) =>

@@ -1,3 +1,4 @@
+using static PaperFlow.Tests.AguardarAsyncHelper;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using PaperFlow.Models;
@@ -7,59 +8,14 @@ using Quartz;
 
 namespace PaperFlow.Tests;
 
+[Trait("Category", "PostgreSQL")]
 public class QuartzAdoJobStoreIntegrationTests : IAsyncLifetime
 {
-    private static readonly TimeSpan TempoLimite = TimeSpan.FromSeconds(10);
-
     private PostgresTestDatabase _database = null!;
 
-    private static async Task<T> AguardarAsync<T>(Task<T> tarefa, string operacao)
-    {
-        try
-        {
-            return await tarefa.WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
-    private static async Task AguardarAsync(Task tarefa, string operacao)
-    {
-        try
-        {
-            await tarefa.WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
-    private static async Task<T> AguardarAsync<T>(ValueTask<T> tarefa, string operacao)
-    {
-        try
-        {
-            return await tarefa.AsTask().WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
-    private static async Task AguardarAsync(ValueTask tarefa, string operacao)
-    {
-        try
-        {
-            await tarefa.AsTask().WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
     public async Task InitializeAsync() => _database = await PostgresTestDatabase.CreateAsync();
 

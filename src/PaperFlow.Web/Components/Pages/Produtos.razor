@@ -1,8 +1,10 @@
 @page "/produtos"
+@using PaperFlow.Observability
 @inject IApiClient Api
 @inject IConfirmService Confirmacoes
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
+@inject ILogger<Produtos> Logger
 
 <PageHeader Modulo="Cadastros" Titulo="Produtos" Subtitulo="Itens de papel destinados aos pedidos de ordenha">
     <Acoes>
@@ -72,8 +74,14 @@ else
         {
             Itens = await Api.GetAsync<List<ProdutoModel>>("produtos");
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            var campos = ExceptionLogging.ObterCampos(ex);
+            Logger.LogError(
+                "Falha ao carregar os produtos. ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
             Notificacoes.Error("Não foi possível carregar os produtos.");
             Itens = new List<ProdutoModel>();
         }

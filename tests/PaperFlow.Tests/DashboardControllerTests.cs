@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PaperFlow.Controllers.Api;
 using PaperFlow.Services;
 using PaperFlow.Services.Enums;
+using PaperFlow.Validators;
 
 namespace PaperFlow.Tests;
 
@@ -12,7 +13,7 @@ public class DashboardControllerTests
     public async Task Obter_PersonalizadoSemDatas_DeveRetornarBadRequestComMensagemDaApplication()
     {
         var servico = new DashboardServiceFalso();
-        var controller = new DashboardController(servico);
+        var controller = new DashboardController(servico, new DashboardPeriodoValidator());
 
         var resultado = await controller.Obter(DashboardPeriodo.Personalizado);
 
@@ -28,7 +29,7 @@ public class DashboardControllerTests
     public async Task Obter_PersonalizadoComDatasInvertidas_DeveRetornarBadRequestComMensagemDaApplication()
     {
         var servico = new DashboardServiceFalso();
-        var controller = new DashboardController(servico);
+        var controller = new DashboardController(servico, new DashboardPeriodoValidator());
 
         var resultado = await controller.Obter(
             DashboardPeriodo.Personalizado,
@@ -44,7 +45,7 @@ public class DashboardControllerTests
     public async Task Obter_PeriodoValido_DeveRetornarOkComDadosDoServico()
     {
         var servico = new DashboardServiceFalso();
-        var controller = new DashboardController(servico);
+        var controller = new DashboardController(servico, new DashboardPeriodoValidator());
 
         var resultado = await controller.Obter(
             DashboardPeriodo.Personalizado,

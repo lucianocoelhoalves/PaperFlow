@@ -24,12 +24,24 @@ public sealed class CategoriasController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<ApiResult> Salvar([FromBody] CategoriaModel categoria) =>
-        (await _servico.SalvarAsync(categoria)).ToApiResult();
+    public async Task<ApiResult> Salvar([FromBody] CategoriaModel categoria)
+    {
+        if (categoria is null)
+        {
+            return ServiceResult.Fail("Requisição inválida.").ToApiResult();
+        }
+
+        return (await _servico.SalvarAsync(categoria)).ToApiResult();
+    }
 
     [HttpPut("{id:int}")]
     public async Task<ApiResult> Alterar(int id, [FromBody] CategoriaModel categoria)
     {
+        if (categoria is null)
+        {
+            return ServiceResult.Fail("Requisição inválida.").ToApiResult();
+        }
+
         categoria.IdCategoria = id;
         return (await _servico.SalvarAsync(categoria)).ToApiResult();
     }

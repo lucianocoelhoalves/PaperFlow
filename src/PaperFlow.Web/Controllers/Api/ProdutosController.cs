@@ -28,12 +28,24 @@ public sealed class ProdutosController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<ApiResult> Salvar([FromBody] ProdutoModel produto) =>
-        (await _servico.SalvarAsync(produto)).ToApiResult();
+    public async Task<ApiResult> Salvar([FromBody] ProdutoModel produto)
+    {
+        if (produto is null)
+        {
+            return ServiceResult.Fail("Requisição inválida.").ToApiResult();
+        }
+
+        return (await _servico.SalvarAsync(produto)).ToApiResult();
+    }
 
     [HttpPut("{id:int}")]
     public async Task<ApiResult> Alterar(int id, [FromBody] ProdutoModel produto)
     {
+        if (produto is null)
+        {
+            return ServiceResult.Fail("Requisição inválida.").ToApiResult();
+        }
+
         produto.IdProduto = id;
         return (await _servico.SalvarAsync(produto)).ToApiResult();
     }

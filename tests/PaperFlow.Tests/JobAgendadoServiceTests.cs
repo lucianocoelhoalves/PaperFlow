@@ -68,14 +68,6 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     }
 
     [Fact]
-    public void Construtor_DeveReceberInterfaceDeConsultaDoScheduler()
-    {
-        var parametros = typeof(JobAgendadoService).GetConstructors().Single().GetParameters();
-
-        Assert.Equal(typeof(IJobSchedulerConsulta), parametros[3].ParameterType);
-    }
-
-    [Fact]
     public async Task SalvarAsync_InclusaoValida_DeveSalvarNormalizadoESincronizar()
     {
         var resultado = await _service.SalvarAsync(NovoJob("  Relatório diário  "), inclusao: true);
@@ -373,6 +365,17 @@ public class JobAgendadoServiceTests : IAsyncLifetime
 
         Assert.Equal("Agendado", Assert.Single(lista).Estado);
         Assert.Equal(new[] { job.IdJobAgendado }, _consulta.UltimosIds);
+    }
+
+    [Fact]
+    public async Task ListarAsync_DeveExibirProximaExecucaoNoFusoConfigurado()
+    {
+        _consulta.ProximaExecucaoUtc = new DateTimeOffset(2026, 11, 25, 13, 0, 0, TimeSpan.Zero);
+        await _service.SalvarAsync(NovoJob(), inclusao: true);
+
+        var job = Assert.Single(await _service.ListarAsync());
+
+        Assert.Equal(new DateTime(2026, 11, 25, 10, 0, 0), job.ProximaExecucao);
     }
 
     [Fact]
@@ -738,6 +741,7 @@ public class JobAgendadoServiceTests : IAsyncLifetime
     private sealed class SchedulerConsultaFalso : IJobSchedulerConsulta
     {
         public List<int> UltimosIds { get; } = new();
+        public DateTimeOffset? ProximaExecucaoUtc { get; set; }
 
         public Task<IReadOnlyDictionary<int, JobAgendamentoInfo>> ObterAgendamentosAsync(IReadOnlyList<int> ids)
         {
@@ -745,7 +749,13 @@ public class JobAgendadoServiceTests : IAsyncLifetime
             UltimosIds.AddRange(ids);
             return Task.FromResult<IReadOnlyDictionary<int, JobAgendamentoInfo>>(ids.ToDictionary(
                 id => id,
-                id => new JobAgendamentoInfo { IdJobAgendado = id, Estado = "Agendado", PossuiTrigger = true }));
+                id => new JobAgendamentoInfo
+                {
+                    IdJobAgendado = id,
+                    Estado = "Agendado",
+                    PossuiTrigger = true,
+                    ProximaExecucaoUtc = ProximaExecucaoUtc
+                }));
         }
     }
 

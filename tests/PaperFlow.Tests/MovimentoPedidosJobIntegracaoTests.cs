@@ -1,3 +1,4 @@
+using static PaperFlow.Tests.AguardarAsyncHelper;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -56,35 +57,17 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
         return await context.JobExecucoes.AsNoTracking().Include(item => item.Emails).ToListAsync();
     }
 
-    private static async Task AguardarAsync(Task tarefa, string operacao)
-    {
-        try
-        {
-            await tarefa.WaitAsync(LimiteEspera);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Timeout ao aguardar {operacao}.", ex);
-        }
-    }
+    private static Task AguardarAsync(Task tarefa, string operacao) =>
+        AguardarAsyncHelper.AguardarAsync(tarefa, operacao, "Timeout");
 
-    private static async Task<T> AguardarAsync<T>(Task<T> tarefa, string operacao)
-    {
-        try
-        {
-            return await tarefa.WaitAsync(LimiteEspera);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Timeout ao aguardar {operacao}.", ex);
-        }
-    }
+    private static Task<T> AguardarAsync<T>(Task<T> tarefa, string operacao) =>
+        AguardarAsyncHelper.AguardarAsync(tarefa, operacao, "Timeout");
 
-    private (MovimentoPedidosJob Job, ContextoJobFalso Contexto, EmailFalsoIntegracao Email) CriarJob(
-        RelatorioFalsoIntegracao? relatorio = null,
-        EmailFalsoIntegracao? email = null)
+    private (MovimentoPedidosJob Job, ContextoJobFalso Contexto, EmailFalso Email) CriarJob(
+        RelatorioFalso? relatorio = null,
+        EmailFalso? email = null)
     {
-        email ??= new EmailFalsoIntegracao();
+        email ??= new EmailFalso();
         var (job, _) = CriarJobCom(_execucoes, email, relatorio);
         return (job, new ContextoJobFalso(_idJob), email);
     }
@@ -92,25 +75,28 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
     private (MovimentoPedidosJob Job, TestLogger<MovimentoPedidosJob> Logger) CriarJobCom(
         JobExecucaoService execucoes,
         IEmailService email,
-        RelatorioFalsoIntegracao? relatorio = null)
+        RelatorioFalso? relatorio = null)
     {
-        relatorio ??= new RelatorioFalsoIntegracao();
-        var jobs = new JobsFalsoIntegracao(new JobAgendadoModel
+        relatorio ??= new RelatorioFalso();
+        var jobs = new JobsFalso
         {
-            IdJobAgendado = _idJob,
-            Nome = "Job de integração",
-            Email = "destino@example.com",
-            Tipo = JobAgendadoTipo.MovimentoPedidos,
-            Frequencia = JobAgendadoFrequencia.Intervalo,
-            IntervaloMinutos = 15,
-            EnviarSemMovimentacao = true
-        });
+            Job = new JobAgendadoModel
+            {
+                IdJobAgendado = _idJob,
+                Nome = "Job de integração",
+                Email = "destino@example.com",
+                Tipo = JobAgendadoTipo.MovimentoPedidos,
+                Frequencia = JobAgendadoFrequencia.Intervalo,
+                IntervaloMinutos = 15,
+                EnviarSemMovimentacao = true
+            }
+        };
         var logger = new TestLogger<MovimentoPedidosJob>();
         var workflow = new MovimentoPedidosWorkflowService(
             jobs,
             execucoes,
             relatorio,
-            new RendererFalsoIntegracao(),
+            new RendererFalso(),
             email);
         var job = new MovimentoPedidosJob(workflow, logger);
         return (job, logger);
@@ -240,7 +226,7 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
     {
         var falha = new InvalidOperationException("segredo técnico");
         var (job, contexto, email) = CriarJob(
-            relatorio: new RelatorioFalsoIntegracao { Falha = falha });
+            relatorio: new RelatorioFalso { Falha = falha });
 
         var lancada = await Assert.ThrowsAsync<JobExecutionException>(
             () => job.Execute(contexto, CancellationToken.None).AsTask());
@@ -295,7 +281,7 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
         cancellation.Cancel();
         var falha = new OperationCanceledException("cancelamento solicitado", cancellation.Token);
         var (job, contexto, _) = CriarJob(
-            email: new EmailFalsoIntegracao { Falha = falha });
+            email: new EmailFalso { Falha = falha });
 
         var lancada = await Assert.ThrowsAsync<OperationCanceledException>(
             () => job.Execute(contexto, cancellation.Token).AsTask());
@@ -339,7 +325,7 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         var falha = new OperationCanceledException("cancelamento solicitado", cancellation.Token);
-        var (job, logger) = CriarJobCom(servico, new EmailFalsoIntegracao { Falha = falha });
+        var (job, logger) = CriarJobCom(servico, new EmailFalso { Falha = falha });
 
         var lancada = await Assert.ThrowsAsync<OperationCanceledException>(
             () => AguardarAsync(job.Execute(new ContextoJobFalso(_idJob), cancellation.Token).AsTask(), "execução do job"));
@@ -372,12 +358,12 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
         using var cancellation = new CancellationTokenSource();
         cancellation.Cancel();
         var falha = new OperationCanceledException("cancelamento solicitado", cancellation.Token);
-        var (jobCancelado, _) = CriarJobCom(servico, new EmailFalsoIntegracao { Falha = falha });
+        var (jobCancelado, _) = CriarJobCom(servico, new EmailFalso { Falha = falha });
 
         await Assert.ThrowsAsync<OperationCanceledException>(
             () => AguardarAsync(jobCancelado.Execute(contexto, cancellation.Token).AsTask(), "execução cancelada do job"));
 
-        var emailSemEnvio = new EmailFalsoIntegracao();
+        var emailSemEnvio = new EmailFalso();
         var (jobNovo, _) = CriarJobCom(_execucoes, emailSemEnvio);
         await AguardarAsync(jobNovo.Execute(contexto, CancellationToken.None).AsTask(), "reentrega durante execução pendente");
 
@@ -394,7 +380,7 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
         Assert.NotNull(recuperada.FinalizadoEm);
         Assert.NotNull(recuperada.DuracaoSegundos);
 
-        var emailDepois = new EmailFalsoIntegracao();
+        var emailDepois = new EmailFalso();
         var (jobDepois, _) = CriarJobCom(_execucoes, emailDepois);
         await AguardarAsync(jobDepois.Execute(contexto, CancellationToken.None).AsTask(), "execução após recuperação");
 
@@ -402,6 +388,36 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
         Assert.Equal(2, finais.Count);
         Assert.Single(finais, item => item.Status == JobExecucaoStatus.Concluido);
         Assert.Single(emailDepois.Envios);
+    }
+
+    [Fact]
+    public async Task Execute_QuandoExecucaoJaTerminouAntesDeRegistrarEmail_DevePreservarEstadoTerminal()
+    {
+        var email = new EmailFalso
+        {
+            AntesDeResponder = async () =>
+            {
+                var execucao = Assert.Single(await ListarAsync());
+                var falhaConcorrente = new JobExecucaoResultado(
+                    JobExecucaoResultadoCategoria.Infraestrutura,
+                    "Falha concorrente.");
+                var resultado = await _execucoes.FalharAsync(execucao.IdJobExecucao, falhaConcorrente);
+                Assert.True(resultado.Success);
+            }
+        };
+        var (job, logger) = CriarJobCom(_execucoes, email);
+
+        var lancada = await Assert.ThrowsAsync<JobExecutionException>(
+            () => AguardarAsync(job.Execute(new ContextoJobFalso(_idJob), CancellationToken.None).AsTask(), "execução com estado terminal"));
+
+        Assert.Equal("Não foi possível enviar o e-mail.", lancada.Message);
+        var execucaoFinal = Assert.Single(await ListarAsync());
+        Assert.Equal(JobExecucaoStatus.Falhou, execucaoFinal.Status);
+        Assert.Equal("Falha concorrente.", execucaoFinal.Resultado);
+        Assert.Empty(execucaoFinal.Emails);
+        var erro = Assert.Single(logger.Entries, item => item.Level == LogLevel.Error);
+        Assert.Contains("Falha secundária", erro.Message);
+        Assert.Equal("Email", erro.Values["Categoria"]?.ToString());
     }
 
     private sealed class ContextoJobFalso : IJobExecutionContext
@@ -445,54 +461,6 @@ public class MovimentoPedidosJobIntegracaoTests : IAsyncLifetime
 
         public void ReportProgress(int progress, string? message)
         {
-        }
-    }
-
-    private sealed class JobsFalsoIntegracao : IJobAgendadoConsulta
-    {
-        private readonly JobAgendadoModel _job;
-
-        public JobsFalsoIntegracao(JobAgendadoModel job) => _job = job;
-
-        public Task<JobAgendadoModel> ObterAsync(int id) => Task.FromResult(_job);
-    }
-
-    private sealed class RelatorioFalsoIntegracao : IRelatorioMovimentoService
-    {
-        public Exception? Falha { get; init; }
-
-        public RelatorioMovimentoData Dados { get; init; } = CriarRelatorio(2);
-
-        public Task<RelatorioMovimentoData> GerarAsync(DateTime dataReferencia, TimeSpan? periodo = null) =>
-            Falha is not null
-                ? Task.FromException<RelatorioMovimentoData>(Falha)
-                : Task.FromResult(Dados);
-    }
-
-    private sealed class RendererFalsoIntegracao : IRelatorioMovimentoHtmlRenderer
-    {
-        public string Renderizar(RelatorioMovimentoData relatorio) => "<html><body>Relatório</body></html>";
-    }
-
-    private sealed class EmailFalsoIntegracao : IEmailService
-    {
-        public Exception? Falha { get; init; }
-
-        public List<string> Envios { get; } = new();
-
-        public Task<ServiceResult> EnviarAsync(
-            string destinatario,
-            string assunto,
-            string corpoHtml,
-            CancellationToken cancellationToken = default)
-        {
-            if (Falha != null)
-            {
-                return Task.FromException<ServiceResult>(Falha);
-            }
-
-            Envios.Add(destinatario);
-            return Task.FromResult(ServiceResult.Ok("E-mail enviado."));
         }
     }
 

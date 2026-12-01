@@ -1177,7 +1177,7 @@ public sealed class QuartzJobSchedulerService :
             return TimeSpan.Zero;
         }
 
-        var local = TimeZoneInfo.ConvertTime(valor.Value, TimeZoneInfo.Local);
+        var local = TimeZoneInfo.ConvertTime(valor.Value, PaperFlowTime.FusoHorario);
         return new TimeSpan(local.Hour, local.Minute, 0);
     }
 
@@ -1219,7 +1219,7 @@ public sealed class QuartzJobSchedulerService :
         JobKey jobKey,
         TriggerKey triggerKey)
     {
-        var agora = new DateTimeOffset(DateTime.SpecifyKind(PaperFlowTime.Now, DateTimeKind.Local));
+        var agora = PaperFlowTime.Agora;
         var inicio = job.Frequencia switch
         {
             JobAgendadoFrequencia.Intervalo => agora.AddMinutes(job.IntervaloMinutos ?? 5),

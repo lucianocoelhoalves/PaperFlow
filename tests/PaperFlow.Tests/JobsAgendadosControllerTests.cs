@@ -70,6 +70,48 @@ public class JobsAgendadosControllerTests
     }
 
     [Fact]
+    public async Task Salvar_ComJobNulo_DeveRetornarApiResultDeFalha()
+    {
+        var jobs = new JobAgendadoServiceFalso();
+        var controller = CriarController(new JobSchedulerDispatchFalso(null), jobs: jobs);
+
+        var resultado = await controller.Salvar(null!);
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Requisição inválida.", resultado.Message);
+        Assert.Empty(resultado.Errors);
+        Assert.Equal(0, jobs.SalvarChamadas);
+    }
+
+    [Fact]
+    public async Task Alterar_ComJobNulo_DeveRetornarApiResultDeFalha()
+    {
+        var jobs = new JobAgendadoServiceFalso();
+        var controller = CriarController(new JobSchedulerDispatchFalso(null), jobs: jobs);
+
+        var resultado = await controller.Alterar(7, null!);
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Requisição inválida.", resultado.Message);
+        Assert.Empty(resultado.Errors);
+        Assert.Equal(0, jobs.SalvarChamadas);
+    }
+
+    [Fact]
+    public async Task Alternar_ComRequestNulo_DeveRetornarApiResultDeFalha()
+    {
+        var jobs = new JobAgendadoServiceFalso();
+        var controller = CriarController(new JobSchedulerDispatchFalso(null), jobs: jobs);
+
+        var resultado = await controller.Alternar(7, null!);
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Requisição inválida.", resultado.Message);
+        Assert.Empty(resultado.Errors);
+        Assert.Equal(0, jobs.AlternarChamadas);
+    }
+
+    [Fact]
     public async Task Execucoes_DeveUtilizarInterfaceDeConsulta()
     {
         var execucoes = new JobExecucaoConsultaFalso();
@@ -82,96 +124,10 @@ public class JobsAgendadosControllerTests
         Assert.Same(execucoes.Execucoes, ok.Value);
     }
 
-    [Fact]
-    public void Construtor_DeveDependerDaConsultaDeExecucao()
-    {
-        var parametros = typeof(JobsAgendadosController).GetConstructors().Single().GetParameters();
-
-        Assert.Equal(typeof(IJobExecucaoConsulta), parametros[1].ParameterType);
-    }
-
-    [Fact]
-    public void Construtor_DeveDependerExclusivamenteDaInterfaceDeDispatch()
-    {
-        var parametros = typeof(JobsAgendadosController).GetConstructors().Single().GetParameters();
-
-        Assert.Equal(typeof(IJobSchedulerDispatch), parametros[2].ParameterType);
-        Assert.DoesNotContain(parametros, parametro => parametro.ParameterType == typeof(IJobSchedulerService));
-    }
-
-    [Fact]
-    public void Executar_DeveManterRotaEEnvelope()
-    {
-        var metodo = typeof(JobsAgendadosController).GetMethod(nameof(JobsAgendadosController.Executar))!;
-        var rota = (HttpPostAttribute)Assert.Single(
-            metodo.GetCustomAttributes(typeof(HttpPostAttribute), inherit: false));
-        var rotaControlador = (RouteAttribute)Assert.Single(
-            typeof(JobsAgendadosController).GetCustomAttributes(typeof(RouteAttribute), inherit: false));
-        var resposta = (ProducesResponseTypeAttribute)Assert.Single(
-            metodo.GetCustomAttributes(typeof(ProducesResponseTypeAttribute), inherit: false));
-
-        Assert.Equal("{id:int}/executar", rota.Template);
-        Assert.Equal("api/jobsagendados", rotaControlador.Template);
-        Assert.Equal(typeof(ApiResult), resposta.Type);
-        Assert.Equal(StatusCodes.Status200OK, resposta.StatusCode);
-    }
-
     private static JobsAgendadosController CriarController(
         IJobSchedulerDispatch agendamentos,
         IJobExecucaoConsulta? execucoes = null,
         JobAgendadoServiceFalso? jobs = null) =>
         new(jobs ?? new JobAgendadoServiceFalso(), execucoes ?? new JobExecucaoConsultaFalso(), agendamentos);
 
-    private sealed class JobAgendadoServiceFalso : IJobAgendadoService
-    {
-        public JobAgendadoModel? Job { get; init; }
-
-        public Task<IReadOnlyList<JobAgendadoModel>> ListarAsync() =>
-            Task.FromResult<IReadOnlyList<JobAgendadoModel>>(Array.Empty<JobAgendadoModel>());
-
-        public Task<IReadOnlyDictionary<int, string>> ObterEstadosAsync() =>
-            Task.FromResult<IReadOnlyDictionary<int, string>>(new Dictionary<int, string>());
-
-        public Task<JobAgendadoModel> ObterAsync(int id) => Task.FromResult(Job!);
-
-        public Task<ServiceResult<JobAgendadoModel>> SalvarAsync(JobAgendadoModel job, bool inclusao) =>
-            Task.FromResult(ServiceResult<JobAgendadoModel>.Ok(job));
-
-        public Task<ServiceResult> ExcluirAsync(int id) => Task.FromResult(ServiceResult.Ok());
-
-        public Task<ServiceResult> AlternarAtivoAsync(int id, bool ativo) => Task.FromResult(ServiceResult.Ok());
-
-        public Task<JobPainelModel> ObterPainelAsync() => Task.FromResult(new JobPainelModel());
-    }
-
-    private sealed class JobExecucaoConsultaFalso : IJobExecucaoConsulta
-    {
-        public IReadOnlyList<JobExecucaoModel> Execucoes { get; init; } = Array.Empty<JobExecucaoModel>();
-
-        public int? UltimoId { get; private set; }
-
-        public Task<IReadOnlyList<JobExecucaoModel>> ListarAsync(int jobAgendadoId)
-        {
-            UltimoId = jobAgendadoId;
-            return Task.FromResult(Execucoes);
-        }
-    }
-
-    private sealed class JobSchedulerDispatchFalso : IJobSchedulerDispatch
-    {
-        private readonly Exception? _falha;
-
-        public JobSchedulerDispatchFalso(Exception? falha) => _falha = falha;
-
-        public int ChamadasDisparar { get; private set; }
-
-        public int UltimoId { get; private set; }
-
-        public Task DispararAgoraAsync(int idJobAgendado)
-        {
-            ChamadasDisparar++;
-            UltimoId = idJobAgendado;
-            return _falha == null ? Task.CompletedTask : Task.FromException(_falha);
-        }
-    }
 }

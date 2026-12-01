@@ -122,4 +122,30 @@ public class ServiceResultTests
         Assert.Equal("Mensagem.", resultado.Message);
         Assert.Empty(resultado.Errors);
     }
+
+    [Fact]
+    public void PaperFlowTime_FusoHorario_DeveSerAmericaSaoPaulo()
+    {
+        Assert.Equal("America/Sao_Paulo", PaperFlowTime.FusoHorario.Id);
+    }
+
+    [Fact]
+    public void PaperFlowTime_ParaHorarioLocal_DeveConverterUtcParaOFusoConfigurado()
+    {
+        var utc = new DateTime(2026, 11, 25, 13, 0, 0, DateTimeKind.Utc);
+
+        var local = PaperFlowTime.ParaHorarioLocal(utc);
+
+        Assert.Equal(new DateTime(2026, 11, 25, 10, 0, 0), local);
+        Assert.Equal(DateTimeKind.Unspecified, local.Kind);
+    }
+
+    [Fact]
+    public void PaperFlowTime_Agora_DeveUsarOffsetDoFusoConfigurado()
+    {
+        var agora = PaperFlowTime.Agora;
+
+        Assert.Equal(TimeSpan.FromHours(-3), agora.Offset);
+        Assert.Equal(DateTimeKind.Unspecified, PaperFlowTime.Now.Kind);
+    }
 }

@@ -1,9 +1,11 @@
 @page "/clientes"
+@using PaperFlow.Observability
 @inject IApiClient Api
 @inject IConfirmService Confirmacoes
 @inject IAppNotificationService Notificacoes
 @inject DialogService DialogService
 @inject NavigationManager Navigation
+@inject ILogger<Clientes> Logger
 
 <PageHeader Modulo="Cadastros" Titulo="Clientes" Subtitulo="Produtores atendidos pela Londripaper">
     <Acoes>
@@ -77,8 +79,14 @@ else
         {
             Itens = await Api.GetAsync<List<ClienteModel>>("clientes");
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            var campos = ExceptionLogging.ObterCampos(ex);
+            Logger.LogError(
+                "Falha ao carregar os clientes. ExceptionType={ExceptionType}; DatabaseExceptionType={DatabaseExceptionType}; SqlState={SqlState}",
+                campos.ExceptionType,
+                campos.DatabaseExceptionType,
+                campos.SqlState);
             Notificacoes.Error("Não foi possível carregar os clientes.");
             Itens = new List<ClienteModel>();
         }

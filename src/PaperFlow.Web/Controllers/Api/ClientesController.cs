@@ -63,8 +63,15 @@ public sealed class ClientesController : ControllerBase
     [EndpointDescription("Cadastra um novo cliente.")]
     [ProducesResponseType(typeof(ApiResult), StatusCodes.Status200OK)]
     public async Task<ApiResult> Salvar(
-        [FromBody] ClienteModel cliente) =>
-        (await _servico.SalvarAsync(cliente, inclusao: true)).ToApiResult();
+        [FromBody] ClienteModel cliente)
+    {
+        if (cliente is null)
+        {
+            return ServiceResult.Fail("Requisição inválida.").ToApiResult();
+        }
+
+        return (await _servico.SalvarAsync(cliente, inclusao: true)).ToApiResult();
+    }
 
     /// <summary>
     /// Altera os dados de um cliente existente.
@@ -84,6 +91,11 @@ public sealed class ClientesController : ControllerBase
         [FromRoute, BindRequired] int id,
         [FromBody] ClienteModel cliente)
     {
+        if (cliente is null)
+        {
+            return ServiceResult.Fail("Requisição inválida.").ToApiResult();
+        }
+
         cliente.IdUsuario = id;
         return (await _servico.SalvarAsync(cliente, inclusao: false)).ToApiResult();
     }

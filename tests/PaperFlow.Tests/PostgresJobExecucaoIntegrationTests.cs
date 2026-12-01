@@ -1,3 +1,4 @@
+using static PaperFlow.Tests.AguardarAsyncHelper;
 using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -8,6 +9,7 @@ using PaperFlow.Services.Enums;
 
 namespace PaperFlow.Tests;
 
+[Trait("Category", "PostgreSQL")]
 public class PostgresJobExecucaoIntegrationTests : IAsyncLifetime
 {
     private static readonly TimeSpan TempoLimite = TimeSpan.FromSeconds(10);
@@ -47,29 +49,7 @@ public class PostgresJobExecucaoIntegrationTests : IAsyncLifetime
         Assert.Null(await AguardarAsync(comando.ExecuteScalarAsync(), "verificação do descarte do banco"));
     }
 
-    private static async Task<T> AguardarAsync<T>(Task<T> tarefa, string operacao)
-    {
-        try
-        {
-            return await tarefa.WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
-    private static async Task AguardarAsync(Task tarefa, string operacao)
-    {
-        try
-        {
-            await tarefa.WaitAsync(TempoLimite);
-        }
-        catch (TimeoutException ex)
-        {
-            throw new TimeoutException($"Tempo limite excedido ao aguardar {operacao}.", ex);
-        }
-    }
 
     private static DateTime Referencia() => new(2026, 11, 26, 10, 30, 45, DateTimeKind.Unspecified);
 

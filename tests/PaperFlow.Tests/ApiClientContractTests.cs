@@ -45,6 +45,47 @@ public class ApiClientContractTests
     }
 
     [Fact]
+    public async Task GetAsync_ComProblemDetails_DeveLancarMensagemSeguraDoProblema()
+    {
+        var handler = new StubHandler((_, _) => Task.FromResult(Json(
+            """{"title":"Falha","status":400,"detail":"Período inválido."}""",
+            HttpStatusCode.BadRequest)));
+        var cliente = CriarCliente(handler);
+
+        var excecao = await Assert.ThrowsAsync<HttpRequestException>(
+            () => cliente.GetAsync<CategoriaModel>("categorias"));
+
+        Assert.Equal("Período inválido.", excecao.Message);
+        Assert.Equal(HttpStatusCode.BadRequest, excecao.StatusCode);
+    }
+
+    [Fact]
+    public async Task GetAsync_ComJsonInvalido_DeveLancarMensagemDeRespostaInvalida()
+    {
+        var handler = new StubHandler((_, _) => Task.FromResult(Json("{invalido")));
+        var cliente = CriarCliente(handler);
+
+        var excecao = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => cliente.GetAsync<CategoriaModel>("categorias"));
+
+        Assert.Equal("A API retornou uma resposta inválida.", excecao.Message);
+    }
+
+    [Fact]
+    public async Task GetAsync_ComErroNaoJson_DeveLancarMensagemGenericaSemExporCorpo()
+    {
+        var handler = new StubHandler((_, _) => Task.FromResult(
+            Texto("senha-secreta", HttpStatusCode.BadRequest)));
+        var cliente = CriarCliente(handler);
+
+        var excecao = await Assert.ThrowsAsync<HttpRequestException>(
+            () => cliente.GetAsync<CategoriaModel>("categorias"));
+
+        Assert.Equal("Erro 400 ao chamar a API.", excecao.Message);
+        Assert.DoesNotContain("senha-secreta", excecao.Message);
+    }
+
+    [Fact]
     public async Task GetAsync_ComCorpoJsonNulo_DeveLancarMensagemDeRespostaVazia()
     {
         var handler = new StubHandler((_, _) => Task.FromResult(Json("null")));
@@ -98,6 +139,59 @@ public class ApiClientContractTests
         Assert.False(resultado.Success);
         Assert.Equal("Erro 500 ao chamar a API.", resultado.Message);
         Assert.DoesNotContain("senha-secreta", resultado.Message);
+    }
+
+    [Fact]
+    public async Task PostAsync_ComProblemDetails_DeveRetornarDetalheSeguroDoProblema()
+    {
+        var handler = new StubHandler((_, _) => Task.FromResult(Json(
+            """{"type":"https://httpstatuses.com/400","title":"Requisição inválida","status":400,"detail":"Informe os dados obrigatórios."}""",
+            HttpStatusCode.BadRequest)));
+        var cliente = CriarCliente(handler);
+
+        var resultado = await cliente.PostAsync("categorias", new { nome = "Bebidas" });
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Informe os dados obrigatórios.", resultado.Message);
+    }
+
+    [Fact]
+    public async Task PostAsyncGenerico_ComProblemDetails_DeveRetornarDetalheSeguroDoProblema()
+    {
+        var handler = new StubHandler((_, _) => Task.FromResult(Json(
+            """{"title":"Requisição inválida","status":400,"detail":"Informe os dados obrigatórios."}""",
+            HttpStatusCode.BadRequest)));
+        var cliente = CriarCliente(handler);
+
+        var resultado = await cliente.PostAsync<int>("pedidos", new { clienteId = 7 });
+
+        Assert.False(resultado.Success);
+        Assert.Equal("Informe os dados obrigatórios.", resultado.Message);
+        Assert.Equal(0, resultado.Value);
+    }
+
+    [Fact]
+    public async Task PostAsync_ComJsonInvalido_DeveRetornarMensagemDeRespostaInvalida()
+    {
+        var handler = new StubHandler((_, _) => Task.FromResult(Json("{invalido")));
+        var cliente = CriarCliente(handler);
+
+        var resultado = await cliente.PostAsync("categorias", new { nome = "Bebidas" });
+
+        Assert.False(resultado.Success);
+        Assert.Equal("A API retornou uma resposta inválida.", resultado.Message);
+    }
+
+    [Fact]
+    public async Task PostAsync_ComCorpoVazio_DeveRetornarMensagemDeRespostaVazia()
+    {
+        var handler = new StubHandler((_, _) => Task.FromResult(Json("")));
+        var cliente = CriarCliente(handler);
+
+        var resultado = await cliente.PostAsync("categorias", new { nome = "Bebidas" });
+
+        Assert.False(resultado.Success);
+        Assert.Equal("A API retornou uma resposta vazia.", resultado.Message);
     }
 
     [Fact]

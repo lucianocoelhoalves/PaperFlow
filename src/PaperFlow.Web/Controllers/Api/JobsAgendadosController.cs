@@ -53,8 +53,15 @@ public sealed class JobsAgendadosController : ControllerBase
     [HttpPost]
     [EndpointSummary("Cadastrar job agendado")]
     [ProducesResponseType(typeof(ApiResult<JobAgendadoModel>), StatusCodes.Status200OK)]
-    public async Task<ApiResult<JobAgendadoModel>> Salvar([FromBody] JobAgendadoModel job) =>
-        (await _jobs.SalvarAsync(job, inclusao: true)).ToApiResult();
+    public async Task<ApiResult<JobAgendadoModel>> Salvar([FromBody] JobAgendadoModel job)
+    {
+        if (job is null)
+        {
+            return ServiceResult<JobAgendadoModel>.Fail("Requisição inválida.").ToApiResult();
+        }
+
+        return (await _jobs.SalvarAsync(job, inclusao: true)).ToApiResult();
+    }
 
     [HttpPut("{id:int}")]
     [EndpointSummary("Alterar job agendado")]
@@ -63,6 +70,11 @@ public sealed class JobsAgendadosController : ControllerBase
         [FromRoute, BindRequired] int id,
         [FromBody] JobAgendadoModel job)
     {
+        if (job is null)
+        {
+            return ServiceResult<JobAgendadoModel>.Fail("Requisição inválida.").ToApiResult();
+        }
+
         job.IdJobAgendado = id;
         return (await _jobs.SalvarAsync(job, inclusao: false)).ToApiResult();
     }
@@ -78,8 +90,15 @@ public sealed class JobsAgendadosController : ControllerBase
     [ProducesResponseType(typeof(ApiResult), StatusCodes.Status200OK)]
     public async Task<ApiResult> Alternar(
         [FromRoute, BindRequired] int id,
-        [FromBody] JobAlternarRequest request) =>
-        (await _jobs.AlternarAtivoAsync(id, request.Ativo)).ToApiResult();
+        [FromBody] JobAlternarRequest request)
+    {
+        if (request is null)
+        {
+            return ServiceResult.Fail("Requisição inválida.").ToApiResult();
+        }
+
+        return (await _jobs.AlternarAtivoAsync(id, request.Ativo)).ToApiResult();
+    }
 
     [HttpPost("{id:int}/executar")]
     [EndpointSummary("Executar job agora")]
