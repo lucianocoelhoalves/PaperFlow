@@ -103,10 +103,16 @@ else if (Pedido != null)
                 <span class="pf-pedido-detalhe__titulo-icone"><RadzenIcon Icon="shopping_cart" /></span>
                 <RadzenText TextStyle="TextStyle.H4" class="pf-pedido-detalhe__titulo-texto">Pedido #@IdPedido</RadzenText>
             </div>
+            <RadzenBadge BadgeStyle="@EstiloBadgeSituacao"
+                         Variant="Variant.Flat"
+                         IsPill="true"
+                         class="pf-pedido-detalhe__badge pf-pedido-detalhe__badge--header">
+                @Pedido.Situacao
+            </RadzenBadge>
         </div>
 
         <RadzenRow class="pf-pedido-detalhe__resumo pf-pedido-detalhe__resumo--principal">
-            <RadzenColumn Size="4" SizeSM="6" SizeMD="4" SizeXS="12">
+            <RadzenColumn Size="8" SizeSM="8" SizeMD="8" SizeXS="12">
                 <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--cliente">
                     <div class="pf-pedido-detalhe__label">
                         <RadzenIcon Icon="person" />
@@ -115,23 +121,13 @@ else if (Pedido != null)
                     <RadzenText TextStyle="TextStyle.Subtitle1" class="pf-pedido-detalhe__valor">@Pedido.Cliente?.Nome</RadzenText>
                 </RadzenCard>
             </RadzenColumn>
-            <RadzenColumn Size="4" SizeSM="6" SizeMD="4" SizeXS="12">
+            <RadzenColumn Size="4" SizeSM="4" SizeMD="4" SizeXS="12">
                 <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--criacao">
                     <div class="pf-pedido-detalhe__label">
                         <RadzenIcon Icon="calendar_today" />
                         <span>Dt Pedido</span>
                     </div>
                     <RadzenText TextStyle="TextStyle.Subtitle2" class="pf-pedido-detalhe__valor">@FormatarData(DataCriacaoExibicao)</RadzenText>
-                </RadzenCard>
-            </RadzenColumn>
-            <RadzenColumn Size="4" SizeSM="6" SizeMD="4" SizeXS="12">
-                <RadzenCard class="pf-pedido-detalhe__card pf-pedido-detalhe__card--situacao">
-                    <RadzenBadge BadgeStyle="@EstiloBadgeSituacao"
-                                 Variant="Variant.Flat"
-                                 IsPill="true"
-                                 class="pf-pedido-detalhe__badge">
-                        @Pedido.Situacao
-                    </RadzenBadge>
                 </RadzenCard>
             </RadzenColumn>
         </RadzenRow>
